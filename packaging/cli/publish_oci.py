@@ -152,6 +152,13 @@ def latest_release():
     raise ValueError('could not read the legacy GitHub Latest release')
 
 
+def newest_stable_tag():
+    # Tags exist before anything publishes, so a newer release blocks this one even if its jobs failed.
+    refs = output('git', 'ls-remote', '--tags', '--refs', 'https://github.com/buildkite/bktest.git', 'refs/tags/v3.*')
+    tags = re.findall(r'refs/tags/(v3\.[0-9]+\.[0-9]+)$', refs, re.MULTILINE)
+    return max(tags, key=lambda tag: tuple(map(int, tag[1:].split('.'))))
+
+
 def main():
     with approved_input() as args, tempfile.TemporaryDirectory() as temp:
         subprocess.run([sys.executable, '-B', 'packaging/cli/prepare_publish.py', *args, f'{temp}/inputs'], check=True)
@@ -178,6 +185,7 @@ def main():
         os.environ['DOCKER_CONFIG'] = str(config)
         check_latest(latest_release(), tag)
         published = {repo: versions(repo, tag, login(repo), images) for repo in REPOS}
+        check_latest(newest_stable_tag(), tag)
         for repo, (previous, refs) in published.items():
             token = login(repo)  # Refresh short-lived Packages credentials before promotion.
             expected = verify_index(repo, tag, token, refs)

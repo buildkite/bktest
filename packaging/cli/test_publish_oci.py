@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from publish_oci import login, manifest, versions
+from promote_github import check_latest
+from publish_oci import login, manifest, newest_stable_tag, versions
 
 
 class OCITest(unittest.TestCase):
@@ -81,3 +82,12 @@ class OCITest(unittest.TestCase):
                 redirect_stdout(io.StringIO()):
             self.assertEqual(versions(repo, tag, 'token', images)[1],
                              {'amd64': 'sha256:amd64-manifest', 'arm64': 'sha256:arm64-manifest'})
+
+    def test_newer_stable_tag_blocks_an_older_latest_move(self):
+        refs = '\n'.join(f'{"0" * 40}\trefs/tags/{tag}' for tag in ('v3.9.0', 'v3.10.0-rc.1', 'v3.10.0', 'v3.8.0'))
+        with patch('publish_oci.output', return_value=refs):
+            newest = newest_stable_tag()
+        self.assertEqual(newest, 'v3.10.0')
+        check_latest(newest, 'v3.10.0')
+        with self.assertRaisesRegex(ValueError, 'already newer'):
+            check_latest(newest, 'v3.9.0')
