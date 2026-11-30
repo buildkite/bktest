@@ -51,7 +51,7 @@ BUILDKITE_ANALYTICS_TOKEN=xyz rspec
 
 #### Minitest
 
-See a [working Minitest example](https://github.com/buildkite/bktest-examples/tree/main/ruby-minitest#readme).
+See a [working Minitest example](https://github.com/buildkite/bktest-examples/tree/main/minitest#readme).
 
 Add the following code to your Minitest setup file:
 
@@ -69,7 +69,7 @@ BUILDKITE_ANALYTICS_TOKEN=xyz rake
 
 #### Cucumber
 
-See a [working Cucumber example](https://github.com/buildkite/bktest-examples/tree/main/cucumber#readme).
+See a [working Cucumber example](https://github.com/buildkite/bktest-examples/tree/main/cucumber-collector#readme).
 
 Add the following code to your Cucumber setup file:
 
