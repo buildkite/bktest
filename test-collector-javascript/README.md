@@ -60,7 +60,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Vitest
 
-    See a working example for [Vitest 5](https://github.com/buildkite/bktest-examples/tree/main/vitest#readme) or [Vitest 4](https://github.com/buildkite/bktest-examples/tree/main/vitest-4#readme).
+    See a [working Vitest example](https://github.com/buildkite/bktest-examples/tree/main/vitest#readme).
 
     Supports Vitest 1–5. Vitest 5 requires Node.js 22.12+; the reporter
     configuration below is unchanged when upgrading from Vitest 4.
