@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* Fix the collector failing to load in Bundler apps on Ruby 4.0 that don't already depend on `logger`.
 * Fix `ThreadError: deadlock; recursive locking` when SIGINT or SIGTERM
   interrupts `buildkite-rspec` while it waits for more work.
 
