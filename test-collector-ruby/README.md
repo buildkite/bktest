@@ -61,6 +61,8 @@ require 'buildkite/test_collector'
 Buildkite::TestCollector.configure(hook: :minitest)
 ```
 
+If you use `minitest-reporters` with Minitest 6, call `Minitest::Reporters.use!` before `Buildkite::TestCollector.configure`.
+
 Run your tests locally:
 
 ```shell

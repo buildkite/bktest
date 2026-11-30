@@ -4,7 +4,7 @@
 
 * Fix `ThreadError: deadlock; recursive locking` when SIGINT or SIGTERM
   interrupts `buildkite-rspec` while it waits for more work.
-* Fix missing test result uploads on Minitest 6. No change to test setup is needed.
+* Fix missing test result uploads on Minitest 6.
 
 ## v2.17.1
 
