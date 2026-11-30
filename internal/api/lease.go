@@ -9,9 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
 	"uuid"
 
@@ -139,7 +137,7 @@ func (c *Client) leaseRequest(ctx context.Context, poolID, operation string, ide
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	endpoint := strings.TrimRight(c.ServerBaseURL, "/") + "/v2/organizations/" + url.PathEscape(c.OrganizationSlug) + "/test-scheduler/pools/" + url.PathEscape(poolID) + "/leases" + operation
+	endpoint := c.poolURL(poolID) + "/leases" + operation
 	delay := 250 * time.Millisecond
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))

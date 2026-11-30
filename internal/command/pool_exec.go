@@ -69,7 +69,10 @@ func poolWork(ctx context.Context, cfg *config.Config, files string, retries int
 	if cfg.OIDC {
 		mint = cfg.RequestSchedulerOIDCToken
 	}
-	client := api.NewClient(api.ClientConfig{OrganizationSlug: cfg.OrganizationSlug, ServerBaseURL: cfg.ServerBaseURL, TokenProvider: refreshingPoolToken(cfg.AccessToken, mint, cfg.OIDCLifetime)})
+	client := api.NewClient(api.ClientConfig{
+		ServerBaseURL: cfg.ServerBaseURL, SchedulerBaseURL: cfg.SchedulerBaseURL,
+		OrganizationSlug: cfg.OrganizationSlug, TokenProvider: refreshingPoolToken(cfg.AccessToken, mint, cfg.OIDCLifetime),
+	})
 	pool, err := ResolvePool(ctx, cfg, files, client, true)
 	if err != nil {
 		return poolExecFallback(ctx, cfg, err, files, retries, run)

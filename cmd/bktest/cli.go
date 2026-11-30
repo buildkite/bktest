@@ -785,6 +785,11 @@ var poolFallbackFlag = &cli.BoolFlag{
 	Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_POOL_FALLBACK"), Destination: &cfg.PoolFallback,
 }
 
+var schedulerBaseURLFlag = &cli.StringFlag{
+	Name: "scheduler-base-url", Usage: "Base URL for Test Scheduler requests (defaults to the Buildkite API base URL)",
+	Sources: cli.EnvVars("BUILDKITE_TEST_SCHEDULER_BASE_URL"), Destination: &cfg.SchedulerBaseURL,
+}
+
 func poolPlanCommandFlags() []cli.Flag {
 	flags := []cli.Flag{
 		filesFlag, tagFiltersFlag, accessTokenFlag, maxParallelismFlag, targetTimeFlag, poolLeaseCostFlag, poolLeaseDurationFlag, poolLeaseMaxAttemptsFlag, poolRetryCountFlag,
@@ -801,7 +806,7 @@ func poolPlanCommandFlags() []cli.Flag {
 	flags = append(flags, buildEnvironmentFlags...)
 	// Only used to split tests locally when Test Scheduler is unavailable.
 	flags = append(flags, parallelismFlag)
-	flags = append(flags, suiteSlugFlag, baseURLFlag, oidcFlag, oidcLifetimeFlag)
+	flags = append(flags, suiteSlugFlag, baseURLFlag, schedulerBaseURLFlag, oidcFlag, oidcLifetimeFlag)
 	flags = append(flags, runnerEnvironmentFlags...)
 	flags = append(flags, selectionFlags()...)
 	return freshFlags(flags)
@@ -820,7 +825,7 @@ func poolWorkerCommandFlags() []cli.Flag {
 	flags = append(flags, buildEnvironmentFlags...)
 	// Only used to split tests locally when Test Scheduler is unavailable.
 	flags = append(flags, parallelismFlag)
-	flags = append(flags, suiteSlugFlag, baseURLFlag, oidcFlag, oidcLifetimeFlag)
+	flags = append(flags, suiteSlugFlag, baseURLFlag, schedulerBaseURLFlag, oidcFlag, oidcLifetimeFlag)
 	flags = append(flags, runnerEnvironmentFlags...)
 	return freshFlags(flags)
 }

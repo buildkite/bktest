@@ -62,6 +62,18 @@ By default, `pool plan` uses `BUILDKITE_STEP_ID` as the pool key, so running it
 again in the same step, such as after a retry, reuses the same pool. Set
 `--pool-key` when one step plans several pools.
 
+### Use the dedicated Test Scheduler endpoint
+
+To opt in, set `BUILDKITE_TEST_SCHEDULER_BASE_URL=https://test-scheduler.api.buildkite.com`
+for both `pool plan` and the worker steps, or pass
+`--scheduler-base-url https://test-scheduler.api.buildkite.com` to each command.
+If your network restricts outbound HTTPS, allow this hostname in addition to
+the existing Test Engine hosts. Analytics and uploads use their existing URLs,
+and the OIDC audience remains the existing suite URL.
+
+To roll back, remove the setting from both steps. With no override, Scheduler
+requests use the Buildkite API base URL as before.
+
 ## Run tests in one persistent runner
 
 A persistent runner comes from your test runner's Buildkite test collector.
