@@ -24,7 +24,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Jest
 
-    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest#readme).
+    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest-collector#readme).
 
     Update your [Jest configuration](https://jestjs.io/docs/configuration):<br>
 

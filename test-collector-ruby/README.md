@@ -33,7 +33,7 @@ end
 
 #### RSpec
 
-See a [working RSpec example](https://github.com/buildkite/bktest-examples/tree/main/rspec#readme).
+See a [working RSpec example](https://github.com/buildkite/bktest-examples/tree/main/rspec-collector#readme).
 
 Add the following code to your RSpec setup file:
 
