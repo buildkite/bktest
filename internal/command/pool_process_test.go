@@ -347,7 +347,7 @@ func TestPoolRetriedJobConsumedPool(t *testing.T) {
 	}
 }
 
-func TestPoolExecSuppliedConsumingIDReusesSnapshot(t *testing.T) {
+func TestPoolExecUsesDedicatedSchedulerAndReusesSnapshot(t *testing.T) {
 	gets := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -364,13 +364,19 @@ func TestPoolExecSuppliedConsumingIDReusesSnapshot(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	sharedAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("Scheduler request went to the shared API: %s %s", r.Method, r.URL.Path)
+		http.Error(w, "unexpected request", http.StatusBadRequest)
+	}))
+	defer sharedAPI.Close()
 	flush := filepath.Join(t.TempDir(), "flushed")
 	t.Setenv("BKTEC_POOL_TEST_CHILD", "empty")
 	t.Setenv("BKTEC_POOL_TEST_FLUSH", flush)
 	cfg := config.New()
 	cfg.PoolID, cfg.OrganizationSlug, cfg.SuiteSlug = "existing", "org", "suite"
 	cfg.JobID, cfg.JobRetryCount = "job", 1 // An active pool is joined, not rerun locally.
-	cfg.ServerBaseURL, cfg.AccessToken, cfg.OIDC = server.URL, "header.payload.signature", false
+	cfg.ServerBaseURL, cfg.SchedulerBaseURL = sharedAPI.URL, server.URL
+	cfg.AccessToken, cfg.OIDC = "header.payload.signature", false
 	if err := PoolExec(context.Background(), &cfg, "", []string{os.Args[0], "-test.run=^TestPoolPersistentChild$"}, 0, runnerexec.Options{StartupTimeout: 2 * time.Second, ShutdownTimeout: 2 * time.Second}); err != nil {
 		t.Fatal(err)
 	}
