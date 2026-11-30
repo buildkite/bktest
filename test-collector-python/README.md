@@ -11,7 +11,7 @@ The official Python adapter for [Buildkite Test Engine](https://buildkite.com/pl
 
 ## 👉 Installing
 
-See a [working pytest example](https://github.com/buildkite/bktest-examples/tree/main/pytest#readme).
+See a [working pytest example](https://github.com/buildkite/bktest-examples/tree/main/pytest-collector#readme).
 
 1. [Create a test suite](https://buildkite.com/docs/test-engine), and copy the API token that it gives you.
 

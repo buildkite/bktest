@@ -24,7 +24,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Jest
 
-    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest#readme).
+    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest-collector#readme).
 
     Update your [Jest configuration](https://jestjs.io/docs/configuration):<br>
 
@@ -60,7 +60,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Vitest
 
-    See a [working Vitest example](https://github.com/buildkite/bktest-examples/tree/main/vitest#readme).
+    See a [working Vitest example](https://github.com/buildkite/bktest-examples/tree/main/vitest-collector#readme).
 
     Supports Vitest 1–5. Vitest 5 requires Node.js 22.12+; the reporter
     configuration below is unchanged when upgrading from Vitest 4.
@@ -164,7 +164,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Playwright
 
-    See a [working Playwright example](https://github.com/buildkite/bktest-examples/tree/main/playwright#readme).
+    See a [working Playwright example](https://github.com/buildkite/bktest-examples/tree/main/playwright-collector#readme).
 
     Update your [Playwright configuration](https://playwright.dev/docs/test-configuration):<br>
 
