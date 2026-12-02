@@ -10,12 +10,11 @@ The Android collector, published to Maven Central as three modules in `collector
 
 ## Build and test
 
-Run these from this directory with JDK 17 and Android SDK 34. In an orb, `.agents/setup` installs both.
+Run these from this directory with JDK 17 and Android SDK 34.
 
 - Run CI's checks with `support/scripts/lint` (detekt), then `support/scripts/sdk-unit-tests`. Gradle's daemon sometimes crashes in containers; rerun once before investigating.
 - Run one module or test, such as `./gradlew :collector:test-data-uploader:test --tests "com.buildkite.test.collector.android.models.RunEnvironmentTest"`.
 - Format with `support/scripts/lint -F`.
-- Instrumented tests need a device or emulator, which orbs don't have.
 
 ## Rules
 

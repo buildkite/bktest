@@ -9,7 +9,7 @@ Run these from this directory with uv. CI tests Python 3.10 to 3.13.
 - Install dependencies with `uv sync --all-extras`.
 - Run the tests with `uv run pytest` (about 80 seconds), passing a path or `-k` to narrow them. On macOS, prefix `TMPDIR=/tmp`, or the `pytest_runner` tests fail with `OSError: AF_UNIX path too long`.
 - Lint with `uv run pylint src/`, which must score 10.00/10.
-- After changing `pytest_runner.py` or the plugin, also run the CLI's Python runner contract from the repository root, with the root `.venv` active: `bash .buildkite/cli/test.sh python`.
+- Iterate on the persistent runner with `uv run pytest tests/buildkite_test_collector/test_pytest_runner.py`, which drives it from a fake `bktest` host.
 
 ## Rules
 

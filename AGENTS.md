@@ -1,13 +1,13 @@
 # bktest
 
-This public repository holds the `bktest` CLI, written in Go at the root, and the eight Test Engine collectors that customers run in their CI. Each collector has its own toolchain, CI pipeline, changelog, release, and `AGENTS.md`; read that file before working in its directory.
+This public repository holds the `bktest` CLI, written in Go at the root, and the eight Test Engine collectors that customers run in their CI. Each collector has its own toolchain, CI pipeline, release, and `AGENTS.md`; read that file before working in its directory.
 
 ## Rules
 
-- Keep customer names, internal URLs, Buildkite build links, Linear issue IDs, and Amp thread links out of commits, pull requests, docs, and code comments. Describe a security fix by the behavior it changes, such as "redact credentials from debug output", and never call it a vulnerability.
+- Keep customer names, internal URLs, Buildkite build links, Linear issue IDs, and Amp thread links out of commits, pull requests, docs, and code comments. Report suspected vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes. Until a security fix is disclosed, describe it by the behavior it changes, such as "redact credentials from debug output", not as a vulnerability.
 - Write each commit as a one-line Conventional Commit subject in the imperative, scoped to the collector when there is one, such as `fix(javascript): support Mocha 12 reporters` or `chore(orb): pin Temurin 17`. Leave out the body and trailers, including Amp's `Amp-Thread-ID` and `Co-authored-by`.
 - Call the CLI `bktest` in new docs, help text, and changelog entries. `bktec` is its earlier name and remains a supported alias, so never call it deprecated. Keep `bktec` where it's a literal identifier: package, formula, and Buildkite Files names, `BKTEC_*` variables, the `X-Bktec-Session` header, the `collector: bktec` upload value, and command names in diagnostics.
-- Record each user-visible change in its project's `CHANGELOG.md`, following [writing changelog entries](.agents/skills/writing-changelog-entries/SKILL.md).
+- Record each user-visible change in its project's `CHANGELOG.md`, if it has one, following [writing changelog entries](.agents/skills/writing-changelog-entries/SKILL.md).
 - Each project releases from its own tag, such as `test-collector-python/v1.10.0`, as [RELEASING.md](RELEASING.md) describes. Only maintainers push release tags or publish packages.
 
 ## CLI
@@ -17,19 +17,20 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 - Build with `go build ./cmd/bktest`. CI also builds for macOS and Windows, so check platform-specific code with `CGO_ENABLED=0 GOOS=windows go build -o /dev/null ./cmd/bktest`.
 - Lint with CI's version: `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run`.
 - Packages that don't run a test runner need no setup: `go test ./internal/plan ./internal/api ./internal/config ./cmd/bktest`.
-- `internal/runner` and `internal/command` run real test runners and fail, rather than skip, when one is missing. Run `bin/setup` once (2 to 3 minutes), then `bin/test` (about 100 seconds). Deactivate any virtualenv other than the root `.venv` first, and keep the directory `go install` writes to on `PATH`; `bin/setup` installs `gotestsum` there. `bin/setup` exits 0 even when a step fails, so read its output.
+- `internal/runner` and `internal/command` run real test runners and fail when one is missing; a few Python tests skip instead. Run `bin/setup` once (2 to 3 minutes), then `bin/test` (about 100 seconds).
+- Before `bin/setup`, install Yarn Classic, deactivate any virtualenv other than the root `.venv`, and put the directory `go install` writes to on `PATH`. On Debian 12, install Bats 1.14.0 first, as `.buildkite/cli/Dockerfile` does; the Bats that `bin/setup` installs from apt fails a custom runner test. `bin/setup` exits 0 even when a step fails, so read its output.
 - On macOS, run tests that open Unix sockets, such as `internal/runnerexec`, with `TMPDIR=/tmp`. The default temporary path is too long, and they fail with `bind: invalid argument`.
 - After changing the Ruby or Python collector, run its runner contract from the repository root: `bash .buildkite/cli/test.sh ruby` after `bundle install` in `test-collector-ruby`, or `bash .buildkite/cli/test.sh python` with the root `.venv` active. Neither needs credentials.
 - The README's runner feature table is generated. After changing a runner's `SupportedFeatures`, replace the table under `DO NOT MANUALLY EDIT` with the output of `go run ./util/supported_features`.
-- Test the release tooling in `packaging/cli` with `python3 -B -m unittest discover -s packaging/cli`.
+- Test the release tooling in `packaging/cli` with `python3 -B -m unittest discover -s packaging/cli` (about 2 seconds).
 
 ## CI and end-to-end checks
 
 - CI runs only on Buildkite, with no stored secrets. `.buildkite/pipeline.yml` uploads `.buildkite/pipeline.cli.yml` when the CLI changes and `<collector>/.buildkite/pipeline.yml` when a collector changes. Those files hold the exact commands CI runs.
-- Untagged builds of a changed project rehearse its release with `.buildkite/pipeline.release.yml`; only tags publish.
+- The separate `bktest-release` pipeline rehearses releases on untagged builds for the projects in `.buildkite/pipeline.release.yml`; only tags publish.
 - CI runs each project's version matrix. Locally, test with the installed toolchain unless your change targets a specific version.
 - The `.github/workflows/` files in collector directories came from the old repositories and don't run.
-- `bin/e2e <runner>` runs the CLI against a real Test Engine suite and needs `BUILDKITE_ORGANIZATION_SLUG`, `BUILDKITE_TEST_ENGINE_API_ACCESS_TOKEN`, and `BUILDKITE_TEST_ENGINE_SUITE_SLUG`.
+- `bin/e2e rspec` runs the CLI against a real Test Engine suite and needs `BUILDKITE_ORGANIZATION_SLUG`, `BUILDKITE_TEST_ENGINE_API_ACCESS_TOKEN`, and `BUILDKITE_TEST_ENGINE_SUITE_SLUG`.
 - The [bktest-examples](https://github.com/buildkite/bktest-examples) pipeline runs every example against Test Engine and checks what it records. Use it to test CLI and collector releases, as its [maintainer guide](https://github.com/buildkite/bktest-examples/blob/main/.buildkite/README.md) describes.
 
 ## In an orb
@@ -37,3 +38,4 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 - `.agents/setup` installs every collector's toolchain and dependencies at the versions in `.agents/mise.toml`, which follow the collectors' CI rather than the root `.tool-versions`. Update `.agents/mise.toml` when a collector's toolchain requirement changes.
 - If `ruby`, `cargo`, `dotnet`, `mix`, `swift`, or `java` is missing, start the command with `eval "$(~/.local/bin/mise -C .agents env -s bash)" &&` from the repository root. If that fails, read the end of `/home/user/.cache/amp/logs/setup.log` before installing anything.
 - Orb setup doesn't run `bin/setup`; run it yourself before the full CLI suite.
+- Orbs have no Android device or emulator, so they run only the Android collector's JVM tests.

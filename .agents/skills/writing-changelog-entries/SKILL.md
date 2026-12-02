@@ -1,6 +1,6 @@
 ---
 name: writing-changelog-entries
-description: Writes and edits entries in bktest's CHANGELOG.md files, for the CLI and every collector. Use when a change is visible to users, when adding or rewording an Unreleased entry, or when preparing a release's notes.
+description: Writes and edits entries in bktest's CHANGELOG.md files, for the CLI and the collectors that have one. Use when a change is visible to users, when adding or rewording an Unreleased entry, or when preparing a release's notes.
 ---
 
 # Writing changelog entries
@@ -9,7 +9,7 @@ Write for bktest users, not for reviewers of the pull request. In the CLI's root
 
 - Add entries under `## Unreleased`, adding that heading above the latest release if it's missing. Write one bullet per user-visible change. When several pull requests make up one feature, update that feature's bullet instead of adding another.
 - Include only material changes: new features, behavior changes, notable bug fixes, deprecations, and breaking changes. Leave out refactors, test changes, dependency or tooling cleanup, and CI changes.
-- Write one or two sentences per bullet, starting with a verb such as Add, Change, Fix, Remove, or Support.
+- Write one or two sentences per bullet that lead with what changed for users, usually with a verb such as Add, Change, Fix, Remove, or Support.
 - Say what users can now do or what behaves differently. For a bug fix, briefly say what was wrong before.
 - Mention a consequence for existing users only when it changes what they see, such as an environment variable that was ignored and now takes effect. Mention required server support in one short sentence.
 - Leave out implementation details, such as API response fields, request contents, retry or lease internals, and every flag, environment variable, and edge case. Name a flag or environment variable only when users need it to use the change, and link to the README or `docs/` for full usage.
