@@ -4,8 +4,7 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 
 ## Rules
 
-- Keep customer names, internal URLs, Buildkite build links, Linear issue IDs, and Amp thread links out of commits, pull requests, docs, and code comments. Report suspected vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes. Until a security fix is disclosed, describe it by the behavior it changes, such as "redact credentials from debug output", not as a vulnerability.
-- Write each commit as a one-line Conventional Commit subject in the imperative, scoped to the collector when there is one, such as `fix(javascript): support Mocha 12 reporters` or `chore(orb): pin Temurin 17`. Leave out the body and trailers, including Amp's `Amp-Thread-ID` and `Co-authored-by`.
+- The repository is public, so keep customer names out of commits, pull requests, docs, and code comments. Report suspected vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes. Until a security fix is disclosed, describe it by the behavior it changes, such as "redact credentials from debug output", not as a vulnerability.
 - Call the CLI `bktest` in new docs, help text, and changelog entries. `bktec` is its earlier name and remains a supported alias, so never call it deprecated. Keep `bktec` where it's a literal identifier: package, formula, and Buildkite Files names, `BKTEC_*` variables, the `X-Bktec-Session` header, the `collector: bktec` upload value, and command names in diagnostics.
 - Record each user-visible change in its project's `CHANGELOG.md`, if it has one, following [writing changelog entries](.agents/skills/writing-changelog-entries/SKILL.md).
 - Each project releases from its own tag, such as `test-collector-python/v1.10.0`, as [RELEASING.md](RELEASING.md) describes. Only maintainers push release tags or publish packages.
