@@ -15,7 +15,8 @@ for candidate in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
 done
 # Unscoped and unguarded: Amp's executor reads this from / and agent commands
 # inherit its environment, while /etc/profile resets PATH in nested login shells.
-profile_marker="# bktest orb toolchains: $repo_root"
+# v2: orbs prepared by older setups keep a checkout-scoped hook under the old marker.
+profile_marker="# bktest orb toolchains v2: $repo_root"
 if ! grep -Fqx "$profile_marker" "$profile" 2>/dev/null; then
   cat >> "$profile" <<EOF
 
