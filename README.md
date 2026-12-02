@@ -107,15 +107,16 @@ the LICENSE file in its directory.
 toolchains and dependencies for all eight collectors. Amp snapshots that
 environment so fresh orbs can reuse it; a stale snapshot reruns the
 idempotent setup using its existing caches. The initial download can take
-several minutes. [`.agents/resume`](.agents/resume) intentionally does no
-work: local tests need no authentication or backing services.
+several minutes. [`.agents/resume`](.agents/resume) restores shell activation
+after orb startup and wake, without reinstalling anything.
 
 Orb-only versions are in [`.agents/mise.toml`](.agents/mise.toml), based on
-the collectors' pins and CI versions. Setup installs prebuilt toolchains
-and adds a checkout-scoped login-shell hook, so agents and supervised
-services receive the same environment. This does not change local developer
-defaults or replace the CI compatibility matrices. Keep the orb versions in
-sync when changing a collector's toolchain requirements.
+the collectors' pins and CI versions. Setup installs prebuilt toolchains;
+resume adds a checkout-scoped login-shell hook because shared snapshots do
+not preserve it. Agents and supervised services receive the same
+environment. This does not change local developer defaults or replace the CI
+compatibility matrices. Keep the orb versions in sync when changing a collector's
+toolchain requirements.
 
 Run these commands from the corresponding collector directory:
 
@@ -147,8 +148,8 @@ manifests, the lockfile, and Node/npm versions. If `node_modules` was
 manually damaged, remove `test-collector-javascript/node_modules/.orb-dependencies`
 before rerunning setup to force a clean install. Other collectors use
 their package managers' normal cache checks. To verify lifecycle changes,
-run `bash -n .agents/setup .agents/resume`, time setup twice, and check
-tool availability in a new login shell rather than sourcing the profile.
+syntax-check both scripts, time setup twice, and check tool availability in a
+new login shell after resume rather than sourcing the profile.
 
 ## Test Engine CLI
 

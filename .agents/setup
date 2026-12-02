@@ -45,22 +45,6 @@ mise trust "$repo_root/.agents/mise.toml"
 step 'Toolchains' mise -C "$repo_root/.agents" install
 eval "$(mise -C "$repo_root/.agents" env -s bash)"
 
-# Amp and supervised services use separate non-interactive login shells.
-# Keep activation scoped to this checkout, including collector subdirectories.
-profile_marker="# bktest orb toolchains: $repo_root"
-if ! grep -Fqx "$profile_marker" "$HOME/.bash_profile" 2>/dev/null; then
-  cat >> "$HOME/.bash_profile" <<EOF
-
-$profile_marker
-if [[ "\$PWD" == "$repo_root" || "\$PWD" == "$repo_root/"* ]]; then
-  if [[ -z "\${BKTEST_ORB_ENV:-}" ]]; then
-    export BKTEST_ORB_ENV=1
-    eval "\$("$HOME/.local/bin/mise" -C "$repo_root/.agents" env -s bash)"
-  fi
-fi
-EOF
-fi
-
 javascript() (
   cd "$repo_root/test-collector-javascript"
   # A warm npm ci still deletes/reinstalls 791 packages (~6s measured).

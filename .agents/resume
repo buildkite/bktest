@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# No backing services or authentication are needed for local collector tests.
-# Toolchains and dependencies live in the snapshot; login shells activate them.
-# Never install dependencies or persist staff credentials in this hook.
+# Shared snapshots keep installed tools but not shell profile hooks from setup.
+# Restore activation for agent and service login shells without installing tools.
+[[ -x "$HOME/.local/bin/mise" ]] || exit 0
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# Append to the profile Bash already reads rather than shadowing it.
+profile="$HOME/.bash_profile"
+for candidate in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+  if [[ -r "$candidate" ]]; then
+    profile="$candidate"
+    break
+  fi
+done
+profile_marker="# bktest orb toolchains: $repo_root"
+if ! grep -Fqx "$profile_marker" "$profile" 2>/dev/null; then
+  cat >> "$profile" <<EOF
+
+$profile_marker
+if [[ "\$PWD" == "$repo_root" || "\$PWD" == "$repo_root/"* ]]; then
+  if [[ -z "\${BKTEST_ORB_ENV:-}" ]]; then
+    export BKTEST_ORB_ENV=1
+    eval "\$("$HOME/.local/bin/mise" -C "$repo_root/.agents" env -s bash)"
+  fi
+fi
+EOF
+fi
