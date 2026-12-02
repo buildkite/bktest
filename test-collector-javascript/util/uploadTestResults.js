@@ -23,37 +23,7 @@ const uploadTestResults = (env, tags, results, options, done) => {
     }
   }
 
-  const requests = [];
-
-  if (Debug.enabled()) {
-    axios.interceptors.request.use(function (config) {
-      Debug.log(`Test Engine Sending: ${JSON.stringify(config)}`);
-      return config;
-    }, function (error) {
-      if (error.response) {
-        Debug.log(`Test Engine request error: ${error.response.status} ${error.response.statusText} ${JSON.stringify(error.response.data)}`);
-      } else {
-        Debug.log(`Test Engine request error: ${error.message}`)
-      }
-      // Do something with request error
-      return Promise.reject(error);
-    });
-  }
-
-  // Add a response interceptor
-  axios.interceptors.response.use(function (response) {
-    // Any status code that lie within the range of 2xx cause this function to trigger
-    // Do something with response data
-    Debug.log(`Test Engine success response ${JSON.stringify(response.data)}`);
-    return response;
-  }, function (error) {
-    if (error.response) {
-      console.log(`⚠️ Test Engine error response: ${error.response.status} ${error.response.statusText} ${JSON.stringify(error.response.data)}`);
-    } else {
-      console.log(`⚠️ Test Engine error: ${error.message}`)
-    }
-    return Promise.reject(error);
-  });
+  const requests = []
 
   for (let i = 0; i < results.length; i += CHUNK_SIZE) {
     const data = {
@@ -63,7 +33,27 @@ const uploadTestResults = (env, tags, results, options, done) => {
       "data": results.slice(i, i + CHUNK_SIZE),
     }
 
-    requests.push(axios.post(buildkiteAnalyticsUrl, data, config))
+    if (Debug.enabled()) {
+      const details = JSON.stringify({ method: 'post', data })
+      const token = JSON.stringify(buildkiteAnalyticsToken).slice(1, -1)
+      // Test output can contain the token too. Log only the count in that case.
+      const safeDetails = details.includes(token)
+        ? JSON.stringify({ method: 'post', results: data.data.length })
+        : details
+      Debug.log(`Test Engine Sending: ${safeDetails}`)
+    }
+
+    requests.push(axios.post(buildkiteAnalyticsUrl, data, config).then(response => {
+      Debug.log(`Test Engine success response ${response.status}`)
+      return response
+    }, error => {
+      if (error.response) {
+        console.log(`⚠️ Test Engine error response: ${error.response.status}`)
+      } else {
+        console.log(`⚠️ Test Engine error: ${error.message}`)
+      }
+      throw error
+    }))
   }
 
   return Promise.allSettled(requests)

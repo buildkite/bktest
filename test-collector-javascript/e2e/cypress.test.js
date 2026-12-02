@@ -4,6 +4,7 @@ require('dotenv').config();
 const { exec } = require('child_process');
 const { hasUncaughtExceptionCaptureCallback } = require('process');
 const path = require('path');
+const captureUploadHeaders = require('./support/captureUploadHeaders');
 
 const DEFAULT_TIMEOUT = 20000 // 20s timeout
 
@@ -15,18 +16,13 @@ describe('examples/cypress', () => {
     BUILDKITE_ANALYTICS_CYPRESS_TOKEN: "abc",
     BUILDKITE_ANALYTICS_DEBUG_ENABLED: "true",
   }
+  const headers = captureUploadHeaders(env)
 
   describe('when token is defined through config', () => {
     test('it uses the correct token', (done) => {
       exec('npm test -- --config-file cypress.config.token.js',
-        { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, (error, stdout, stderr) => {
-          expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-          const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-          const json = JSON.parse(jsonMatch[1])["headers"]
-
-          expect(json).toHaveProperty("Authorization", 'Token token="abc"')
-
+        { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, () => {
+          expect(headers[0]).toHaveProperty('authorization', 'Token token="abc"')
           done()
         })
     }, DEFAULT_TIMEOUT)
@@ -34,14 +30,8 @@ describe('examples/cypress', () => {
 
   describe('when token is defined through BUILDKITE_ANALYTICS_TOKEN', () => {
     test('it uses the correct token', (done) => {
-      exec('npm test', { cwd, env }, (error, stdout, stderr) => {
-        expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-        const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-        const json = JSON.parse(jsonMatch[1])["headers"]
-
-        expect(json).toHaveProperty("Authorization", 'Token token="xyz"')
-
+      exec('npm test', { cwd, env }, () => {
+        expect(headers[0]).toHaveProperty('authorization', 'Token token="xyz"')
         done()
       })
     }, DEFAULT_TIMEOUT)

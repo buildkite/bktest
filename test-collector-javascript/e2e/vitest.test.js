@@ -29,7 +29,7 @@ describe('examples/vitest', () => {
 				setTimeout(() => {
 					uploads.push({ headers: request.headers, body: JSON.parse(body) });
 					response.writeHead(200, { 'Content-Type': 'application/json' });
-					response.end('{}');
+					response.end(JSON.stringify({ authorization: request.headers.authorization }));
 				}, 50);
 			});
 		});
@@ -41,6 +41,18 @@ describe('examples/vitest', () => {
 
 	beforeEach(() => { uploads = []; });
 	afterAll((done) => { server.close(done); });
+
+	test('omits the suite token from upload debug output', async () => {
+		const token = 'dummy-suite-token-for-debug-test';
+		const { stdout } = await promisify(exec)('npm test -- passed.test.js', {
+			cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: token },
+		});
+
+		expect(stdout).toContain('Test Engine Sending:');
+		expect(stdout).not.toContain(token);
+		expect(uploads).toHaveLength(1);
+		expect(uploads[0].headers.authorization).toBe(`Token token="${token}"`);
+	}, 10000);
 
 	test('it uploads once before exiting, without writing a JSON report', async () => {
 		const { stdout } = await promisify(exec)('npm test -- passed.test.js', { cwd, env });
@@ -90,14 +102,8 @@ describe('examples/vitest', () => {
 
 	describe('when token is defined through reporter options', () => {
 		test('it uses the correct token', (done) => {
-			exec('vitest run --config token.config.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, (error, stdout, stderr) => {
-				expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-				const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-				const json = JSON.parse(jsonMatch[1])["headers"]
-
-				expect(json).toHaveProperty("Authorization", 'Token token="abc"')
-
+			exec('vitest run --config token.config.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, () => {
+				expect(uploads[0]?.headers.authorization).toBe('Token token="abc"');
 				done()
 			})
 		}, 10000) // 10s timeout
@@ -105,14 +111,8 @@ describe('examples/vitest', () => {
 
 	describe('when token is defined through BUILDKITE_ANALYTICS_TOKEN', () => {
 		test('it uses the correct token', (done) => {
-			exec('npm test', { cwd, env }, (error, stdout, stderr) => {
-				expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-				const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-				const json = JSON.parse(jsonMatch[1])["headers"]
-
-				expect(json).toHaveProperty("Authorization", 'Token token="xyz"')
-
+			exec('npm test', { cwd, env }, () => {
+				expect(uploads[0]?.headers.authorization).toBe('Token token="xyz"');
 				done()
 			})
 		}, 10000) // 10s timeout
