@@ -50,7 +50,7 @@ const uploadTestResults = (env, tags, results, options, done) => {
       if (error.response) {
         console.log(`⚠️ Test Engine error response: ${error.response.status}`)
       } else {
-        console.log('⚠️ Test Engine error: request failed')
+        console.log(`⚠️ Test Engine error: ${error.message}`)
       }
       throw error
     }))
