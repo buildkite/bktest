@@ -5,7 +5,7 @@ description: Writes and edits entries in bktest's CHANGELOG.md files, for the CL
 
 # Writing changelog entries
 
-Write for bktest users, not for reviewers of the pull request. In the CLI's root `CHANGELOG.md`, match the entries before 2.4.0 and the tightened 3.2.0 entries: short, plain, and outcome-focused. In a collector's changelog, keep its existing heading and version format and apply the same rules.
+Write for bktest users, not for reviewers of the pull request. In the CLI's root `CHANGELOG.md`, match the entries before 2.4.0 and the tightened 3.2.0 entries: short, plain, and outcome-focused. In a collector's changelog, keep its existing heading, version, and bullet format, such as a `Vitest:` prefix, and apply the same rules.
 
 - Add entries under `## Unreleased`, adding that heading above the latest release if it's missing. Write one bullet per user-visible change. When several pull requests make up one feature, update that feature's bullet instead of adding another.
 - Include only material changes: new features, behavior changes, notable bug fixes, deprecations, and breaking changes. Leave out refactors, test changes, dependency or tooling cleanup, and CI changes.

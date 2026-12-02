@@ -14,13 +14,15 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 
 - `cmd/bktest` owns flags and environment variable bindings. `internal/command` runs `run`, `plan`, and `pool`; `internal/plan` handles selection and splitting; and `internal/runner` adapts each test runner, with `DetectRunner` mapping runner names to implementations.
 - Each runner's fixture project is in `internal/runner/testdata/<runner>`. The Ruby and Python runner contracts run against the in-tree collectors, so a collector change can break CLI CI.
-- Build with `go build ./cmd/bktest`. CI also builds for macOS and Windows, so check platform-specific code with `CGO_ENABLED=0 GOOS=windows go build -o /dev/null ./cmd/bktest`.
+- Build with `go build ./cmd/bktest`. Release builds set the version in `packaging/cli/build.sh`, and the Homebrew formula's test expects `bktest --version` to print `v<version>`. CI also builds for macOS and Windows, so check platform-specific code with `CGO_ENABLED=0 GOOS=windows go build -o /dev/null ./cmd/bktest`.
 - Lint with CI's version: `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run`.
 - Packages that don't run a test runner need no setup: `go test ./internal/plan ./internal/api ./internal/config ./cmd/bktest`.
-- `internal/runner` and `internal/command` run real test runners and fail when one is missing; a few Python tests skip instead. Run `bin/setup` once (2 to 3 minutes), then `bin/test` (about 100 seconds).
-- Before `bin/setup`, install Yarn Classic, deactivate any virtualenv other than the root `.venv`, and put the directory `go install` writes to on `PATH`. On Debian 12, install Bats 1.14.0 first, as `.buildkite/cli/Dockerfile` does; the Bats that `bin/setup` installs from apt fails a custom runner test. `bin/setup` exits 0 even when a step fails, so read its output.
+- Most tests in `internal/runner` and `internal/command` run real test runners and fail when one is missing; a few Python tests skip instead. Run `bin/setup` once (2 to 3 minutes), then `bin/test` (about 100 seconds).
+- Before `bin/setup`, install Yarn Classic, deactivate any virtualenv other than the root `.venv`, and put the directory `go install` writes to on `PATH`. On Linux, install Bats 1.14.0 first, as `.buildkite/cli/Dockerfile` does; the older Bats that `bin/setup` installs from apt can fail a custom runner test. `bin/setup` exits 0 even when a step fails, so read its output. On Debian 13, its Playwright `install-deps` step fails, and the tests pass without it.
+- `bin/setup` installs the released Python collector, but CI tests the in-tree one. To match CI, run `pip install ./test-collector-python` with the root `.venv` active.
 - On macOS, run tests that open Unix sockets, such as `internal/runnerexec`, with `TMPDIR=/tmp`. The default temporary path is too long, and they fail with `bind: invalid argument`.
-- After changing the Ruby or Python collector, run its runner contract from the repository root: `bash .buildkite/cli/test.sh ruby` after `bundle install` in `test-collector-ruby`, or `bash .buildkite/cli/test.sh python` with the root `.venv` active. Neither needs credentials.
+- CI runs the Ruby runner contract for every CLI or Ruby collector change: run `bash .buildkite/cli/test.sh ruby` from the repository root after `bundle install` in `test-collector-ruby`. After changing the Python collector, run `bash .buildkite/cli/test.sh python` with the root `.venv` active. Neither needs credentials.
+- To try `plan` or `run` without Test Engine, point `--base-url` at a fake server, as the tests in `cmd/bktest/cli_test.go` do.
 - The README's runner feature table is generated. After changing a runner's `SupportedFeatures`, replace the table under `DO NOT MANUALLY EDIT` with the output of `go run ./util/supported_features`.
 - Test the release tooling in `packaging/cli` with `python3 -B -m unittest discover -s packaging/cli` (about 2 seconds).
 
@@ -28,7 +30,7 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 
 - CI runs only on Buildkite, with no stored secrets. `.buildkite/pipeline.yml` uploads `.buildkite/pipeline.cli.yml` when the CLI changes and `<collector>/.buildkite/pipeline.yml` when a collector changes. Those files hold the exact commands CI runs.
 - The separate `bktest-release` pipeline rehearses releases on untagged builds for the projects in `.buildkite/pipeline.release.yml`; only tags publish.
-- CI runs each project's version matrix. Locally, test with the installed toolchain unless your change targets a specific version.
+- CI runs each project's version matrix. Locally, test with the installed toolchain unless your change targets a specific version or the project's `AGENTS.md` names one.
 - The `.github/workflows/` files in collector directories came from the old repositories and don't run.
 - `bin/e2e rspec` runs the CLI against a real Test Engine suite and needs `BUILDKITE_ORGANIZATION_SLUG`, `BUILDKITE_TEST_ENGINE_API_ACCESS_TOKEN`, and `BUILDKITE_TEST_ENGINE_SUITE_SLUG`.
 - The [bktest-examples](https://github.com/buildkite/bktest-examples) pipeline runs every example against Test Engine and checks what it records. Use it to test CLI and collector releases, as its [maintainer guide](https://github.com/buildkite/bktest-examples/blob/main/.buildkite/README.md) describes.
