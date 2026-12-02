@@ -5,6 +5,7 @@ require('dotenv').config();
 const { exec } = require('child_process');
 const { hasUncaughtExceptionCaptureCallback } = require('process');
 const path = require('path');
+const captureUploadHeaders = require('./support/captureUploadHeaders');
 
 describe('examples/jasmine', () => {
   const cwd = path.join(__dirname, "../examples/jasmine")
@@ -14,17 +15,12 @@ describe('examples/jasmine', () => {
     BUILDKITE_ANALYTICS_JASMINE_TOKEN: "abc",
     BUILDKITE_ANALYTICS_DEBUG_ENABLED: "true"
   }
+  const headers = captureUploadHeaders(env)
 
   describe('when token is defined through reporter options', () => {
     test('it uses the correct token', (done) => {
-      exec('npm test spec/token.spec.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, (error, stdout, stderr) => {
-        expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-        const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-        const json = JSON.parse(jsonMatch[1])["headers"]
-
-        expect(json).toHaveProperty("Authorization", 'Token token="abc"')
-
+      exec('npm test spec/token.spec.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, () => {
+        expect(headers[0]).toHaveProperty('authorization', 'Token token="abc"')
         done()
       })
     }, 10000) // 10s timeout
@@ -32,14 +28,8 @@ describe('examples/jasmine', () => {
 
   describe('when token is defined through BUILDKITE_ANALYTICS_TOKEN', () => {
     test('it uses the correct token', (done) => {
-      exec('npm test spec/example.spec.js', { cwd, env }, (error, stdout, stderr) => {
-        expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-        const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-        const json = JSON.parse(jsonMatch[1])["headers"]
-
-        expect(json).toHaveProperty("Authorization", 'Token token="xyz"')
-
+      exec('npm test spec/example.spec.js', { cwd, env }, () => {
+        expect(headers[0]).toHaveProperty('authorization', 'Token token="xyz"')
         done()
       })
     }, 10000) // 10s timeout

@@ -5,6 +5,7 @@ const { exec, execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const captureUploadHeaders = require('./support/captureUploadHeaders');
 const { startOtlpServer } = require('./support/otlpServer');
 
 const TIMEOUT = 20000;
@@ -20,33 +21,27 @@ const runPlaywright = (args, env) => {
   })
 }
 
-const expectOutputToHaveToken = (stdout, expectation) => {
-  const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-  const headers = JSON.parse(jsonMatch[1])["headers"]
-
-  expect(headers).toHaveProperty("Authorization", `Token token="${expectation}"`)
-}
-
 describe('examples/playwright', () => {
   const env = {
     ...process.env,
     BUILDKITE_ANALYTICS_TOKEN: "xyz",
     BUILDKITE_ANALYTICS_DEBUG_ENABLED: "true"
   }
+  const headers = captureUploadHeaders(env)
 
   describe('when token is defined through reporter options', () => {
     test('it uses the correct token', async () => {
-      const stdout = await runPlaywright(["--config", "token.config.js"], { ...env, BUILDKITE_ANALYTICS_PLAYWRIGHT_TOKEN: 'abc' })
+      await runPlaywright(["--config", "token.config.js"], { ...env, BUILDKITE_ANALYTICS_PLAYWRIGHT_TOKEN: 'abc' })
 
-      expectOutputToHaveToken(stdout, 'abc')
+      expect(headers[0]).toHaveProperty('authorization', 'Token token="abc"')
     }, TIMEOUT)
   });
 
   describe('when token is defined through BUILDKITE_ANALYTICS_TOKEN', () => {
     test('it uses the correct token', async () => {
-      const stdout = await runPlaywright([], env)
+      await runPlaywright([], env)
 
-      expectOutputToHaveToken(stdout, 'xyz')
+      expect(headers[0]).toHaveProperty('authorization', 'Token token="xyz"')
     }, TIMEOUT)
   });
 
