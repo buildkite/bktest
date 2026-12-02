@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Redact upload credentials from debug output while keeping test upload details and HTTP status visible.
+- Redact upload credentials from debug output while keeping test upload details and HTTP status visible. Upload error messages show the HTTP status without the response body.
 
 ## 1.16.1
 
