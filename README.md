@@ -103,7 +103,7 @@ the LICENSE file in its directory.
 
 ### Working in Amp orbs
 
-[`.agents/setup`](.agents/setup) prepares Debian 12 Linux orbs with the
+[`.agents/setup`](.agents/setup) prepares Debian 12 and 13 Linux orbs with the
 toolchains and dependencies for all eight collectors. Amp snapshots that
 environment so fresh orbs can reuse it; a stale snapshot reruns the
 idempotent setup using its existing caches. The initial download can take
