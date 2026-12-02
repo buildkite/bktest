@@ -17,7 +17,7 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 - Build with `go build ./cmd/bktest`. CI also builds for macOS and Windows, so check platform-specific code with `CGO_ENABLED=0 GOOS=windows go build -o /dev/null ./cmd/bktest`.
 - Lint with CI's version: `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run`.
 - Packages that don't run a test runner need no setup: `go test ./internal/plan ./internal/api ./internal/config ./cmd/bktest`.
-- `internal/runner` and `internal/command` run real test runners and fail, rather than skip, when one is missing. Run `bin/setup` once (2 to 3 minutes) with no virtualenv active and `$(go env GOPATH)/bin` on `PATH`, then `bin/test` (about 90 seconds). `bin/setup` exits 0 even when a step fails, so read its output.
+- `internal/runner` and `internal/command` run real test runners and fail, rather than skip, when one is missing. Run `bin/setup` once (2 to 3 minutes), then `bin/test` (about 100 seconds). Deactivate any virtualenv other than the root `.venv` first, and keep the directory `go install` writes to on `PATH`; `bin/setup` installs `gotestsum` there. `bin/setup` exits 0 even when a step fails, so read its output.
 - On macOS, run tests that open Unix sockets, such as `internal/runnerexec`, with `TMPDIR=/tmp`. The default temporary path is too long, and they fail with `bind: invalid argument`.
 - After changing the Ruby or Python collector, run its runner contract from the repository root: `bash .buildkite/cli/test.sh ruby` after `bundle install` in `test-collector-ruby`, or `bash .buildkite/cli/test.sh python` with the root `.venv` active. Neither needs credentials.
 - The README's runner feature table is generated. After changing a runner's `SupportedFeatures`, replace the table under `DO NOT MANUALLY EDIT` with the output of `go run ./util/supported_features`.
@@ -27,6 +27,7 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 
 - CI runs only on Buildkite, with no stored secrets. `.buildkite/pipeline.yml` uploads `.buildkite/pipeline.cli.yml` when the CLI changes and `<collector>/.buildkite/pipeline.yml` when a collector changes. Those files hold the exact commands CI runs.
 - Untagged builds of a changed project rehearse its release with `.buildkite/pipeline.release.yml`; only tags publish.
+- CI runs each project's version matrix. Locally, test with the installed toolchain unless your change targets a specific version.
 - The `.github/workflows/` files in collector directories came from the old repositories and don't run.
 - `bin/e2e <runner>` runs the CLI against a real Test Engine suite and needs `BUILDKITE_ORGANIZATION_SLUG`, `BUILDKITE_TEST_ENGINE_API_ACCESS_TOKEN`, and `BUILDKITE_TEST_ENGINE_SUITE_SLUG`.
 - The [bktest-examples](https://github.com/buildkite/bktest-examples) pipeline runs every example against Test Engine and checks what it records. Use it to test CLI and collector releases, as its [maintainer guide](https://github.com/buildkite/bktest-examples/blob/main/.buildkite/README.md) describes.
