@@ -112,11 +112,11 @@ after orb startup and wake, without reinstalling anything.
 
 Orb-only versions are in [`.agents/mise.toml`](.agents/mise.toml), based on
 the collectors' pins and CI versions. Setup installs prebuilt toolchains;
-resume adds a checkout-scoped login-shell hook because shared snapshots do
-not preserve it. Agents and supervised services receive the same
-environment. This does not change local developer defaults or replace the CI
-compatibility matrices. Keep the orb versions in sync when changing a collector's
-toolchain requirements.
+resume adds a login-shell hook that activates them in every orb shell,
+because shared snapshots do not preserve it. Agents and supervised services
+receive the same environment. This does not change local developer defaults
+or replace the CI compatibility matrices. Keep the orb versions in sync when
+changing a collector's toolchain requirements.
 
 Run these commands from the corresponding collector directory:
 
