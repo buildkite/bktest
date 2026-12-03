@@ -273,11 +273,21 @@ once the pool is consumed. This requires the server's job failure API and
 `BUILDKITE_JOB_ID` (or `--job-id`).
 
 Retrying a Buildkite job while its pool is still running joins normal leasing.
-Once the pool is consumed, a retried job does not start a runner or rerun tests.
-It checks its own failure participation, not the pool's attempt totals: jobs
-that contributed to a terminal failure exit with status 1, and jobs with no
-terminal failures exit successfully without running tests. Rebuild to rerun
-failed tests after the pool finishes.
+Once the pool is consumed, a retried job reruns the failed tests that the jobs
+it retries contributed to, as new attempts on the same pool. A passing rerun
+turns the failed entry into a passed one, so the pool's result turns green.
+The retried job then waits until the pool is consumed again, because another
+job's retry may still recover an entry, and checks its own failure
+participation: it exits with status 1 while it or a job it retries still
+contributes to a failed entry. A retried job with nothing to rerun doesn't
+start a runner. Rerunning failures requires Test Scheduler job retry support
+on the server, and is available until 30 minutes before the pool expires or
+the end of its retry window, whichever is earlier.
+
+When the server or pool doesn't support job retries, or the retry window has
+closed, a retried job doesn't rerun tests after the pool is consumed. It checks
+its own failure participation instead, not the pool's attempt totals. Rebuild
+to rerun failed tests in that case.
 
 In-job retries with `--local-retry-count` and Scheduler retries with
 `--pool-retry-count` are unchanged.
