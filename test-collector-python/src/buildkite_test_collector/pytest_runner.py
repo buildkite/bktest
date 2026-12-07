@@ -18,7 +18,7 @@ import time
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Generator, List, Optional, Tuple
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -176,6 +176,17 @@ class PytestRunner:
         self.collection_errors: List[TestData] = []
         self.tests: List[Tuple[pytest.Item, Path, List[str]]] = []
         self.collected: List[Path] = []
+        self.directories: Dict[Path, pytest.Collector] = {}
+
+    # pytest 7 has no pytest_collect_directory hook.
+    @pytest.hookimpl(hookwrapper=True, optionalhook=True)
+    def pytest_collect_directory(self, path: Path) -> Generator[None, Any, None]:
+        """pytest_collect_directory hook callback to reuse each directory's collector across
+        batches, as pytest 9.1 and later scope conftest fixtures to that collector object"""
+        outcome = yield
+        directory = outcome.get_result()
+        if directory is not None:
+            outcome.force_result(self.directories.setdefault(path, directory))
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_configure(self, config: pytest.Config) -> None:

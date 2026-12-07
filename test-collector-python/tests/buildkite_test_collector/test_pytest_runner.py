@@ -293,6 +293,47 @@ def test_runs_every_batch_in_one_pytest_session(harness):
     ]
 
 
+def test_keeps_directory_fixtures_visible_to_later_batches(harness):
+    start, project, _, _ = harness
+    # Leave one conftest.py, so the default import mode can import it as `conftest`.
+    (project / "conftest.py").unlink()
+    (project / "tests").mkdir()
+    (project / "other").mkdir()
+    (project / "tests/conftest.py").write_text("""
+import pytest
+
+@pytest.fixture(scope="session")
+def shared():
+    with open("shared.log", "a") as f:
+        f.write("setup\\n")
+    return 42
+""")
+    for name in ("one", "two", "three"):
+        (project / f"tests/test_{name}.py").write_text(f"def test_{name}(shared): assert shared == 42\n")
+    (project / "other/test_other.py").write_text("def test_other(shared): pass\n")
+
+    host, process = start([
+        batch("b_1", {"format": "file", "path": "tests/test_one.py"}),
+        batch("b_2", {"format": "file", "path": "tests/test_two.py"}),
+        batch("b_3", {"format": "file", "path": "other/test_other.py"}),
+        batch("b_4", {"format": "file", "path": "tests/test_three.py"}),
+        {"type": "done", "reason": "plan_completed"},
+    ])
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == 0, output
+    assert results(host) == {
+        "b_1": {"tests/test_one.py::test_one": "passed"},
+        "b_2": {"tests/test_two.py::test_two": "passed"},
+        # A conftest's fixtures stay visible only to tests in its directory.
+        "b_3": {"other/test_other.py::test_other": "failed"},
+        "b_4": {"tests/test_three.py::test_three": "passed"},
+    }
+    assert "fixture 'shared' not found" in output
+    # Later batches reuse the session fixture rather than setting it up again.
+    assert (project / "shared.log").read_text() == "setup\n"
+
+
 def test_otel_mode_sends_a_span_for_every_batch_report(harness, receiver):
     start, _, uploads, _ = harness
     host, process = start([
