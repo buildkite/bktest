@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.10.1
 
 - Fix `buildkite-pytest` on pytest 9.1 and later, where tests in batches after
   the first could not find fixtures from a `conftest.py` in their directory.
