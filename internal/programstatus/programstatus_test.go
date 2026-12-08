@@ -54,7 +54,11 @@ func TestReporterLifecycle(t *testing.T) {
 			fmt.Errorf("\033[31m\033[1m❌ Authentication Failed: bad token\n  check it\033[0m"), "",
 			osc7501.Report{State: "error", Msg: "❌ Authentication Failed: bad token check it"},
 		},
-		{"cancelled", fmt.Errorf("stopping: %w", context.Canceled), "3 failed", osc7501.Report{State: "idle"}},
+		{
+			"error wrapping a cancellation",
+			errors.Join(context.Canceled, errors.New("lease ownership lost before accounting")), "",
+			osc7501.Report{State: "error", Msg: "context canceled lease ownership lost before accounting"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,10 +82,27 @@ func TestReporterLifecycle(t *testing.T) {
 	}
 }
 
+func TestReporterInterrupted(t *testing.T) {
+	var out bytes.Buffer
+	r := New(&out, "bktest/run")
+	r.Working("Running tests")
+	r.Interrupted()
+	r.Finish(errors.New("later"), "")
+
+	want := []osc7501.Report{
+		{State: "working", ID: "bktest/run", App: App, Progress: -1, Msg: "Running tests"},
+		{State: "idle", ID: "bktest/run", App: App, Progress: -1},
+	}
+	if diff := cmp.Diff(want, scan(t, out.Bytes())); diff != "" {
+		t.Errorf("reports (-want +got):\n%s", diff)
+	}
+}
+
 func TestNilReporter(t *testing.T) {
 	var r *Reporter
 	r.Working("Running tests")
 	r.Finish(errors.New("failed"), "")
+	r.Interrupted()
 }
 
 func scan(t *testing.T, b []byte) []osc7501.Report {

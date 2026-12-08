@@ -128,6 +128,11 @@ func TestRunStatusMessage(t *testing.T) {
 		r.RecordTestResult(testCase("b_spec.rb"), runner.TestStatusPassed)
 	})
 
+	mutedAndSkipped := resultWith([]plan.TestCase{testCase("a_spec.rb")}, func(r *runner.RunResult) {
+		r.RecordTestResult(testCase("a_spec.rb"), runner.TestStatusPassed)
+		r.RecordTestResult(testCase("b_spec.rb"), runner.TestStatusSkipped)
+	})
+
 	tests := []struct {
 		name    string
 		result  runner.RunResult
@@ -141,6 +146,7 @@ func TestRunStatusMessage(t *testing.T) {
 		{"non-zero exit after every test passed reports the exit", allPassed, exitOne, true, ""},
 		{"passed", allPassed, nil, false, "1 passed"},
 		{"passed on retry", passedOnRetry, nil, false, "1 passed, 1 passed on retry"},
+		{"only muted and skipped tests ran", mutedAndSkipped, nil, false, "1 muted passed, 1 skipped"},
 		{"no tests", resultWith(nil, func(*runner.RunResult) {}), nil, false, "No tests to run"},
 	}
 	for _, tt := range tests {

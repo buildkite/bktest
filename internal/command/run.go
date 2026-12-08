@@ -179,7 +179,9 @@ func runStatusMessage(runResult runner.RunResult, err error) string {
 	}
 	count(&others, stats.PassedOnFirstRun, "%d passed")
 	count(&others, stats.PassedOnRetry, "%d passed on retry")
+	count(&others, stats.MutedPassed, "%d muted passed")
 	count(&others, stats.MutedFailed, "%d muted failed")
+	count(&others, stats.Skipped, "%d skipped")
 	if summary := append(problems, others...); len(summary) > 0 {
 		return strings.Join(summary, ", ")
 	}
@@ -650,7 +652,7 @@ func logSignalAndExit(name string, signal syscall.Signal) {
 	fmt.Printf("Buildkite Test Engine Client: %s was terminated with signal: %v\n", name, signal)
 	// SIGINT and SIGTERM stop a run, like interrupting pool run's runner.
 	if signal == syscall.SIGINT || signal == syscall.SIGTERM {
-		programstatus.Finish(context.Canceled, "")
+		programstatus.Interrupted()
 	} else {
 		programstatus.Finish(fmt.Errorf("%s was terminated with signal: %v", name, signal), "")
 	}
