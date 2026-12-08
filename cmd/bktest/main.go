@@ -61,11 +61,13 @@ func reportStatus(msg string, action cli.ActionFunc) cli.ActionFunc {
 	}
 }
 
-// finishStatus reports how the command ended, unless it already has. A
-// persistent runner stopped by SIGINT or SIGTERM was cancelled, not failed.
+// finishStatus reports how the command ended, unless it already has. Only
+// SIGINT or SIGTERM interrupts a command: an error that wraps
+// context.Canceled, such as a pool worker losing its lease, is a failure.
 func finishStatus(err error) {
 	if errors.Is(err, runnerexec.ErrInterrupted) {
-		err = context.Canceled
+		programstatus.Interrupted()
+		return
 	}
 	programstatus.Finish(err, "")
 }

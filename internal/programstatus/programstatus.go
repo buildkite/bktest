@@ -9,8 +9,6 @@
 package programstatus
 
 import (
-	"context"
-	"errors"
 	"io"
 	"os"
 	"regexp"
@@ -81,11 +79,28 @@ func (r *Reporter) Working(msg string) {
 	}
 }
 
-// Finish reports the record as done with msg if err is nil, idle if err is a
-// cancellation, and failed otherwise, with msg or, if it's empty, a one-line
-// summary of err. Only the first call reports, so the code that knows the
-// most about an outcome can finish the record before its callers do.
+// Finish reports the record as done with msg if err is nil, and failed
+// otherwise, with msg or, if it's empty, a one-line summary of err. Only the
+// first of Finish and Interrupted reports, so the code that knows the most
+// about an outcome can finish the record before its callers do.
 func (r *Reporter) Finish(err error, msg string) {
+	rep := osc7501.Report{State: osc7501.StateDone, Msg: msg}
+	if err != nil {
+		rep.State = osc7501.StateError
+		if msg == "" {
+			rep.Msg = Summary(err)
+		}
+	}
+	r.finish(rep)
+}
+
+// Interrupted reports the record as idle, because the user stopped it. Only
+// the first of Finish and Interrupted reports.
+func (r *Reporter) Interrupted() {
+	r.finish(osc7501.Report{State: osc7501.StateIdle})
+}
+
+func (r *Reporter) finish(rep osc7501.Report) {
 	if r == nil {
 		return
 	}
@@ -95,18 +110,7 @@ func (r *Reporter) Finish(err error, msg string) {
 		return
 	}
 	r.finished = true
-	rep := osc7501.Report{ID: r.id, Progress: -1}
-	switch {
-	case err == nil:
-		rep.State, rep.Msg = osc7501.StateDone, msg
-	case errors.Is(err, context.Canceled):
-		rep.State = osc7501.StateIdle
-	default:
-		rep.State, rep.Msg = osc7501.StateError, msg
-		if msg == "" {
-			rep.Msg = Summary(err)
-		}
-	}
+	rep.ID, rep.Progress = r.id, -1
 	_ = r.r.Report(rep)
 }
 
@@ -133,4 +137,10 @@ func Working(msg string) {
 // Finish reports how bktest's record ended. See Reporter.Finish.
 func Finish(err error, msg string) {
 	std.Finish(err, msg)
+}
+
+// Interrupted reports bktest's record as stopped by the user. See
+// Reporter.Interrupted.
+func Interrupted() {
+	std.Interrupted()
 }
