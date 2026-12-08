@@ -49,7 +49,3 @@ job log before changing anything by hand. Tags and published versions are
 immutable. If you need to run `publish.py` manually, use the scripts and
 changelog from the original release commit so the expected notes and
 provenance match the published release.
-
-If a DEB or RPM upload is denied, check `write_packages` access in that
-registry's OIDC policy. These two policies don't filter by step key, so
-renaming a native publish step doesn't require a policy change.
