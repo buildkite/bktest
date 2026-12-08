@@ -188,7 +188,7 @@ steps:
               session-tags: *release_claims
               credential-name-prefix: ECR_
 
-      - label: ":github: Promote legacy GitHub Latest"
+      - label: ":github: Promote both GitHub releases to Latest"
         key: cli-promote-github
         if: build.tag =~ /^v3[.][0-9]+[.][0-9]+$$/
         depends_on: cli-publish-packages-oci

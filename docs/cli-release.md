@@ -35,7 +35,8 @@ An RC doesn't publish packages, images, or Homebrew, and doesn't move Latest.
    `buildkite/homebrew-buildkite`.
 4. Open the formula PR from **Build annotations**, merge it and unblock. The
    build pushes the images to Docker Hub, ECR Public, and Buildkite Packages,
-   then moves `latest` and the legacy GitHub Latest.
+   then moves the image `latest` tags and GitHub Latest in both `bktest` and
+   `test-engine-client`.
 
 If the sync or formula PR has no changes, the job says so. Unblock without
 merging anything.
