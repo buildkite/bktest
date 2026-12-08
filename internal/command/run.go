@@ -152,9 +152,9 @@ func runOutcome(runnerName string, runResult runner.RunResult, runErr error) err
 }
 
 // runStatusMessage summarises a finished run for its program status record,
-// such as "3 failed, 1 test file errored, 120 passed". It returns "" when err
-// isn't explained by the results, such as a runner exiting non-zero after
-// every test passed, so the status reports err instead.
+// such as "3 failed, 1 test file errored, 120 passed, 2 passed on retry".
+// It returns "" when err isn't explained by the results, such as a runner
+// exiting non-zero after every test passed, so the status reports err instead.
 func runStatusMessage(runResult runner.RunResult, err error) string {
 	if runErr := runResult.Error(); err != nil && runErr != nil && len(runResult.ErroredFiles()) == 0 {
 		// The runner failed outside of the tests.
@@ -177,7 +177,8 @@ func runStatusMessage(runResult runner.RunResult, err error) string {
 	if err != nil && len(problems) == 0 {
 		return ""
 	}
-	count(&others, stats.PassedOnFirstRun+stats.PassedOnRetry, "%d passed")
+	count(&others, stats.PassedOnFirstRun, "%d passed")
+	count(&others, stats.PassedOnRetry, "%d passed on retry")
 	count(&others, stats.MutedFailed, "%d muted failed")
 	if summary := append(problems, others...); len(summary) > 0 {
 		return strings.Join(summary, ", ")

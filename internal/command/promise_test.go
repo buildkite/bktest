@@ -122,6 +122,11 @@ func TestRunStatusMessage(t *testing.T) {
 	allPassed := resultWith(nil, func(r *runner.RunResult) {
 		r.RecordTestResult(testCase("a_spec.rb"), runner.TestStatusPassed)
 	})
+	passedOnRetry := resultWith(nil, func(r *runner.RunResult) {
+		r.RecordTestResult(testCase("a_spec.rb"), runner.TestStatusPassed)
+		r.RecordTestResult(testCase("b_spec.rb"), runner.TestStatusFailed)
+		r.RecordTestResult(testCase("b_spec.rb"), runner.TestStatusPassed)
+	})
 
 	tests := []struct {
 		name    string
@@ -135,6 +140,7 @@ func TestRunStatusMessage(t *testing.T) {
 		{"unmuted failures", hardFailures, exitOne, true, "1 failed, 1 passed, 1 muted failed"},
 		{"non-zero exit after every test passed reports the exit", allPassed, exitOne, true, ""},
 		{"passed", allPassed, nil, false, "1 passed"},
+		{"passed on retry", passedOnRetry, nil, false, "1 passed, 1 passed on retry"},
 		{"no tests", resultWith(nil, func(*runner.RunResult) {}), nil, false, "No tests to run"},
 	}
 	for _, tt := range tests {
