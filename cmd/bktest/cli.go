@@ -868,7 +868,7 @@ var poolCommand = &cli.Command{
 	Usage: "Run tests using Test Scheduler pools",
 	Commands: []*cli.Command{{
 		Name: "plan", Usage: "Create or reuse a pool for pool run workers, waiting for recommended parallelism when dynamic sizing is requested",
-		Action: poolPlan, DisableSliceFlagSeparator: true,
+		Action: reportStatus("Planning test pool", poolPlan), DisableSliceFlagSeparator: true,
 		Flags: poolPlanCommandFlags(),
 		MutuallyExclusiveFlags: []cli.MutuallyExclusiveFlags{{
 			Required: true, Category: "PLAN OUTPUT",
@@ -884,7 +884,7 @@ var poolCommand = &cli.Command{
 		Name:                      "run",
 		Usage:                     "Run tests from the pool that pool plan created (--pool-id), in one persistent runner given after --, or else with a new test command per lease",
 		ArgsUsage:                 "[-- <persistent-runner> [arguments...]]",
-		Action:                    poolRun,
+		Action:                    reportStatus("Planning tests", poolRun),
 		DisableSliceFlagSeparator: true,
 		Flags:                     poolRunCommandFlags(),
 	}, {
@@ -892,14 +892,14 @@ var poolCommand = &cli.Command{
 		Usage:                     "Deprecated: use pool run -- <persistent-runner>",
 		ArgsUsage:                 "-- <persistent-runner> [arguments...]",
 		Hidden:                    true,
-		Action:                    deprecatedPoolCommand(poolExec),
+		Action:                    reportStatus("Planning tests", deprecatedPoolCommand(poolExec)),
 		DisableSliceFlagSeparator: true,
 		Flags:                     poolExecCommandFlags(),
 	}, {
 		Name:                      "consume",
 		Usage:                     "Deprecated: use pool run",
 		Hidden:                    true,
-		Action:                    deprecatedPoolCommand(poolConsume),
+		Action:                    reportStatus("Planning tests", deprecatedPoolCommand(poolConsume)),
 		DisableSliceFlagSeparator: true,
 		Flags:                     poolConsumeCommandFlags(),
 	}},
@@ -908,20 +908,25 @@ var poolCommand = &cli.Command{
 var cliCommand = &cli.Command{
 	Name:  "bktest",
 	Usage: "Buildkite Test Engine Client",
+	// cli.Exit errors exit from inside Run, so report them here.
+	ExitErrHandler: func(_ context.Context, _ *cli.Command, err error) {
+		finishStatus(err)
+		cli.HandleExitCoder(err)
+	},
 	Flags: []cli.Flag{versionFlag, debugFlag},
 	Commands: []*cli.Command{
 		poolCommand,
 		{
 			Name:                      "run",
 			Usage:                     "Run tests",
-			Action:                    run,
+			Action:                    reportStatus("Planning tests", run),
 			DisableSliceFlagSeparator: true,
 			Flags:                     runCommandFlags(),
 		},
 		{
 			Name:                      "plan",
 			Usage:                     "Generate test plan without running tests",
-			Action:                    plan,
+			Action:                    reportStatus("Planning tests", plan),
 			DisableSliceFlagSeparator: true,
 			Flags:                     planCommandFlags(),
 			MutuallyExclusiveFlags: []cli.MutuallyExclusiveFlags{

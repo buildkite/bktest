@@ -20,6 +20,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/config"
 	"github.com/buildkite/bktest/v3/internal/debug"
 	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/buildkite/bktest/v3/internal/programstatus"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
 	"github.com/urfave/cli/v3"
@@ -347,6 +348,7 @@ func (f *fallbackScheduler) ReleaseLease(context.Context, string, string) error 
 
 func runPool(ctx context.Context, client poolScheduler, pool api.Pool, retries, jobRetryCount int, leases *log.Logger, run poolRunner, checkJob func(context.Context) (bool, error)) error {
 	fmt.Println("+++ Buildkite Test Engine Client: Running tests")
+	programstatus.Working("Running tests")
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	source := newPoolSource(cancel)

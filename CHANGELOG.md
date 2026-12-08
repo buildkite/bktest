@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Report whether `bktest` is working, done, or failed to [terminals that support program status](./README.md#terminal-status), with a short summary of failures. Set `BUILDKITE_PROGRAM_STATUS=false` to turn it off.
 
 ## 3.8.0 - 2026-12-08
 - Raise the largest batch report a persistent runner can submit from 64 MiB to 128 MiB, and make it configurable with `--runner-max-result-mib`. A larger report now errors with its batch ID, size, and the limit, instead of a broken pipe.
