@@ -25,6 +25,19 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 - The README's runner feature table is generated. After changing a runner's `SupportedFeatures`, replace the table under `DO NOT MANUALLY EDIT` with the output of `go run ./util/supported_features`.
 - Test the release tooling in `packaging/cli` with `python3 -B -m unittest discover -s packaging/cli` (about 2 seconds).
 
+## CLI release PRs
+
+- A CLI release PR only adds `## X.Y.Z - YYYY-MM-DD` directly below `## Unreleased` in the root `CHANGELOG.md`, leaving Unreleased empty. Title the commit and PR `Release bktest X.Y.Z`. Maintainers push the `vX.Y.Z` tag on the merge commit, as [the CLI release guide](docs/cli-release.md) describes.
+- Compare against the latest stable tag: `git tag -l 'v3.*' --sort=-v:refname | grep -v -- -rc | head -1`. Check that each user-visible CLI change since then has an Unreleased entry, and that no entry already shipped in that tag (`git diff <tag> origin/main -- CHANGELOG.md`).
+- Bump the minor version when any entry adds a feature, flag or option, and the patch version when every entry is a fix.
+- In the PR description, list the PRs merged since the tag that touch `cmd/`, `internal/`, `go.mod` or `go.sum`, one bare reference per bullet, such as `- #123`; GitHub shows each title. This lists them:
+
+  ```sh
+  for m in $(git log --format=%h --merges --first-parent <tag>^{}..origin/main); do
+    [ -n "$(git diff --name-only $m^1 $m -- cmd internal go.mod go.sum)" ] && git log -1 --format=%s $m
+  done
+  ```
+
 ## CI and end-to-end checks
 
 - CI runs only on Buildkite, with no stored secrets. `.buildkite/pipeline.yml` uploads `.buildkite/pipeline.cli.yml` when the CLI changes and `<collector>/.buildkite/pipeline.yml` when a collector changes. Those files hold the exact commands CI runs.
