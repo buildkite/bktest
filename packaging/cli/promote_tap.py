@@ -4,7 +4,9 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from publish import open_stage
@@ -42,7 +44,17 @@ def main():
         alias = repo / 'Aliases/bktest'
         pr = ReleasePR('homebrew-buildkite', 'master', tag)
         if args.action == 'verify':
-            commit = pr.merged_commit(repo)
+            try:
+                commit = pr.merged_commit(repo)
+            except HTTPError as error:
+                with error:
+                    if error.code == 429 or (error.code == 403 and (
+                        error.headers.get('X-RateLimit-Remaining') == '0' or
+                        error.headers.get('Retry-After') or error.reason == 'rate limit exceeded'
+                    )):
+                        print('GitHub rate limited the Homebrew PR lookup', file=sys.stderr)
+                        return 75
+                    raise
             if not matches(formula, alias, content):
                 raise ValueError('Homebrew master does not serve the approved formula and alias')
             git(repo, 'checkout', '--detach', commit)
@@ -68,4 +80,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

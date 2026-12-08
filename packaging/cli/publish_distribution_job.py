@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from publish import open_stage
-from publish_native import publish_pair
+from publish_native import publish_format
 from release_input import approved_input
 
 
@@ -45,7 +45,7 @@ def files(args):
                     if hashlib.file_digest(retained, 'sha256').hexdigest() != asset.sha256:
                         raise ValueError(f'retained Files digest conflict: {path}')
                 steps.append({'label': f'Publish {basename}', 'key': f'cli-files-{len(steps)}',
-                              'concurrency': 1, 'concurrency_group': 'bktest-release/cli-files',
+                              'concurrency': 1, 'concurrency_group': f'bktest-release/cli-files/{basename}',
                               'plugins': [{'publish-to-packages#v2.2.0': {
                                   'registry': 'buildkite/bktec', 'artifact_build_id': build, 'artifacts': path}}]})
     if steps:
@@ -63,10 +63,10 @@ def main():
         elif phase == 'files':
             files(args)
         elif phase == 'native':
-            fmt, arch = sys.argv[2:]
+            fmt, = sys.argv[2:]
             archive, _, sha, _, tag, _, source = args
             with open_stage(Path(archive), sha, tag, source) as stage:
-                publish_pair(stage, fmt, arch)
+                publish_format(stage, fmt)
         else:
             raise ValueError(f'unknown release phase: {phase}')
 

@@ -15,9 +15,11 @@ Unblocking needs the `test-engine` Buildkite team.
    git push origin v3.8.0-rc.1
    ```
 
-2. The build opens a sync PR in `buildkite/test-engine-client`. The build
-   summary links to it. Review and merge it, then unblock the build.
+2. The build opens a sync PR in `buildkite/test-engine-client` and links to it
+   under **Build annotations**. Review and merge it, then unblock the build.
 3. The build tags `test-engine-client` and publishes both GitHub prereleases.
+   If `CHANGELOG.md` has no section for the exact RC version, the notes link
+   to the changelog at the tagged commit.
 
 An RC doesn't publish packages, images, or Homebrew, and doesn't move Latest.
 
@@ -27,11 +29,13 @@ An RC doesn't publish packages, images, or Homebrew, and doesn't move Latest.
    `## 3.8.0 - YYYY-MM-DD` heading.
 2. Push `v3.8.0` on that merge commit. Don't retag an RC.
 3. Merge the sync PR and unblock, as for an RC. The build then publishes both
-   GitHub releases, Files, and DEB/RPM packages, and opens a formula PR in
+   GitHub releases with notes from that version's changelog section, then
+   publishes Files and runs one job per Linux format (DEB and RPM) for both
+   architectures. It verifies both formats before opening the formula PR in
    `buildkite/homebrew-buildkite`.
-4. Merge the formula PR and unblock. The build pushes the images to Docker
-   Hub, ECR Public, and Buildkite Packages, then moves `latest` and the
-   legacy GitHub Latest.
+4. Open the formula PR from **Build annotations**, merge it and unblock. The
+   build pushes the images to Docker Hub, ECR Public, and Buildkite Packages,
+   then moves `latest` and the legacy GitHub Latest.
 
 If the sync or formula PR has no changes, the job says so. Unblock without
 merging anything.
@@ -42,4 +46,6 @@ Retry the failed job in the same build. Each publisher checks what already
 exists and uploads only what's missing, so a retry is safe. Don't rebuild,
 move a tag, or push a new tag to recover. If a retry keeps failing, check the
 job log before changing anything by hand. Tags and published versions are
-immutable.
+immutable. If you need to run `publish.py` manually, use the scripts and
+changelog from the original release commit so the expected notes and
+provenance match the published release.

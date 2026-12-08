@@ -15,8 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import publish
 import verify_stage
-from publish_github import GitHubRelease
-from publish_native import publish_pair
+from publish_github import GitHubRelease, release_notes
+from publish_native import publish_format
 from release_input import approved_input
 from stage import digest, native_path, stage
 
@@ -27,40 +27,55 @@ TOKEN = 'loopback-fixture-only'
 
 
 class NativePublicationTest(unittest.TestCase):
-    def test_existing_dependency_is_not_reuploaded_and_metapackage_is_read_back(self):
-        assets = {native_path(name, '3.7.4', 'arm64', 'deb'): SimpleNamespace(
-            path=Path(f'{name}.deb'), sha256='known hash') for name in ('bktec', 'bktest')}
+    def test_both_architectures_index_together_and_verify_dependencies_before_metapackages(self):
+        assets = {native_path(name, '3.7.4', arch, 'deb'): SimpleNamespace(
+            path=Path(f'{name}-{arch}.deb'), sha256='known hash')
+            for name in ('bktec', 'bktest') for arch in ('amd64', 'arm64')}
         stage = SimpleNamespace(version='3.7.4', assets=assets)
-        indexed = {'bktec'}
-        downloaded = []
+        ready_at = {'bktec-amd64.deb': 0}
+        verified = set()
+        uploads = {}
+        tick = 0
 
-        def lookup(_, __, ___, ____, package, *args):
-            if package not in indexed:
+        def lookup(_, __, arch, ____, package, *args):
+            name = f'{package}-{arch}.deb'
+            if name not in ready_at or tick < ready_at[name]:
                 return False
-            downloaded.append(package)
+            verified.add(name)
             return True
 
         def upload(asset, *args):
-            self.assertEqual(asset.path.name, 'bktest.deb')
-            self.assertEqual(downloaded, ['bktec'])
-            indexed.add('bktest')
+            name = asset.path.name
+            self.assertNotIn(name, ready_at)
+            if name.startswith('bktest'):
+                self.assertTrue({'bktec-amd64.deb', 'bktec-arm64.deb'} <= verified)
+            uploads[name] = tick
+            ready_at[name] = tick + (2 if 'arm64' in name else 1)
 
-        with patch('publish_native.read', return_value=b'fixture key'), \
-                patch('publish_native.subprocess.run'), patch('publish_native.time.sleep'), \
+        def sleep(_):
+            nonlocal tick
+            tick += 1
+
+        with patch('publish_native.read', return_value=b'fixture key'), redirect_stdout(io.StringIO()), \
+                patch('publish_native.subprocess.run'), patch('publish_native.time.sleep', side_effect=sleep), \
                 patch('publish_native.indexed', side_effect=lookup), patch('publish_native.upload', side_effect=upload):
-            publish_pair(stage, 'deb', 'arm64')
-        self.assertEqual(downloaded, ['bktec', 'bktest'])
+            publish_format(stage, 'deb')
+        self.assertEqual(uploads, {'bktec-arm64.deb': 0, 'bktest-amd64.deb': 2, 'bktest-arm64.deb': 2})
+        self.assertEqual(verified, {asset.path.name for asset in assets.values()})
 
     def test_upload_poll_retries_unreadable_index_but_not_conflicts(self):
-        assets = {native_path(name, '3.7.4', 'arm64', 'rpm'): SimpleNamespace(
-            path=Path(f'{name}.rpm'), sha256='known hash') for name in ('bktec', 'bktest')}
+        assets = {native_path(name, '3.7.4', arch, 'rpm'): SimpleNamespace(
+            path=Path(f'{name}-{arch}.rpm'), sha256='known hash')
+            for name in ('bktec', 'bktest') for arch in ('amd64', 'arm64')}
         stage = SimpleNamespace(version='3.7.4', assets=assets)
         unreadable = subprocess.CalledProcessError(2, 'gpgv')
         conflict = ValueError('published package differs')
-        for results in ([False, unreadable, True, True], [False, unreadable, conflict]):
+        for results in ([False, unreadable, True], [False, unreadable, conflict]):
             polls = iter(results)
 
-            def lookup(*args):
+            def lookup(_, __, arch, ____, package, *args):
+                if (arch, package) != ('arm64', 'bktec'):
+                    return True
                 result = next(polls)
                 if isinstance(result, Exception):
                     raise result
@@ -72,10 +87,10 @@ class NativePublicationTest(unittest.TestCase):
                     patch('publish_native.upload') as upload, patch('publish_native.indexed', side_effect=lookup):
                 if results[-1] is conflict:
                     with self.assertRaisesRegex(ValueError, 'differs'):
-                        publish_pair(stage, 'rpm', 'arm64')
+                        publish_format(stage, 'rpm')
                 else:
-                    publish_pair(stage, 'rpm', 'arm64')
-                upload.assert_called_once()
+                    publish_format(stage, 'rpm')
+                self.assertEqual([call.args[0].path.name for call in upload.call_args_list], ['bktec-arm64.rpm'])
 
 
 class ReleaseApi(BaseHTTPRequestHandler):
@@ -177,6 +192,16 @@ class ReleaseApi(BaseHTTPRequestHandler):
 class PublicationTest(unittest.TestCase):
     version = '3.999999.99'
     tag = 'v' + version
+    changelog = f'''# Changelog
+## Unreleased
+- Keep unreleased changes out of published notes.
+
+## {version} - 2026-12-08
+- A [new feature](./docs/new.md#example).
+
+## 3.999999.98 - 2026-12-07
+- Keep the previous release out too.
+'''
 
     @classmethod
     def setUpClass(cls):
@@ -227,7 +252,10 @@ class PublicationTest(unittest.TestCase):
 
     def run_driver(self, *, apply=False):
         with publish.open_stage(self.archive, digest(self.archive), self.tag, CANONICAL) as release, redirect_stdout(io.StringIO()):
-            destinations = tuple(GitHubRelease(repo, LEGACY, TOKEN, api=self.origin, uploads=self.origin) for repo in REPOS)
+            with patch('publish_github.subprocess.check_output', return_value=self.changelog):
+                notes = release_notes(release.version, release.source)
+            destinations = tuple(GitHubRelease(repo, LEGACY, TOKEN, notes, api=self.origin, uploads=self.origin)
+                                 for repo in REPOS)
             publish.reconcile(release, destinations, apply=apply)
 
     def test_resume_draft_and_verify_exact_inventory_in_both_repositories(self):
@@ -246,7 +274,13 @@ class PublicationTest(unittest.TestCase):
         self.writes.clear()
         self.run_driver(apply=True)
         self.assertFalse(self.releases['test-engine-client']['draft'])
+        expected_body = (
+            f'- A [new feature](https://github.com/buildkite/bktest/blob/{CANONICAL}/docs/new.md#example).\n\n'
+            f'### Build provenance\n\nbktest release stage SHA-256: {digest(self.archive)}\n'
+            f'Canonical source: {CANONICAL}\nLegacy source: {LEGACY}\n'
+        )
         for repo, count in [('bktest', 8), ('test-engine-client', 12)]:
+            self.assertEqual(self.releases[repo]['body'], expected_body)
             expected = {p.name: p.read_bytes() for p in (self.directory / 'github' / repo).iterdir()}
             expected['manifest.json'] = (self.directory / 'manifest.json').read_bytes()
             self.assertEqual(len(expected), count)
@@ -374,6 +408,10 @@ class PublicationTest(unittest.TestCase):
             self.run_driver(apply=True)
         self.assertEqual(set(self.releases), set(REPOS))
         self.assertTrue(all(release['prerelease'] and not release['draft'] for release in self.releases.values()))
+        for release in self.releases.values():
+            self.assertTrue(release['body'].startswith(
+                f'Release candidate. See the [changelog at this revision]('
+                f'https://github.com/buildkite/bktest/blob/{CANONICAL}/CHANGELOG.md).\n\n'))
         self.assertNotIn('releases/latest', [path for _, path in self.reads])
 
     def test_release_uses_only_the_current_builds_verified_receipt(self):

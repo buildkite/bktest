@@ -168,7 +168,7 @@ def reconcile(stage: Stage, github: tuple[Destination, ...], *,
 
 
 def main():
-    from publish_github import GitHubRelease
+    from publish_github import GitHubRelease, release_notes
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('archive', type=Path, help='retained dist/cli-release.tar')
@@ -185,7 +185,8 @@ def main():
         if not token:
             raise ValueError('GH_TOKEN is required to inspect both repositories, including draft releases')
         with open_stage(args.archive, args.archive_sha256, args.tag, args.source) as stage:
-            destinations = tuple(GitHubRelease(repo, args.legacy_source, token)
+            notes = release_notes(stage.version, stage.source)
+            destinations = tuple(GitHubRelease(repo, args.legacy_source, token, notes)
                                  for repo in ('bktest', 'test-engine-client'))
             reconcile(stage, destinations, apply=args.apply)
     except (OSError, ValueError, tarfile.TarError) as error:
