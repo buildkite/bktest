@@ -157,7 +157,7 @@ See a [working pytest OpenTelemetry example](https://github.com/buildkite/bktest
 The collector can send each test to Test Engine as an OpenTelemetry `test.execution` span over OTLP instead of the JSON upload, with your tests' own OpenTelemetry spans nested under it. Install the optional dependencies and switch it on:
 
 ```sh
-pip install "buildkite-test-collector[otel]==1.10.0"
+pip install "buildkite-test-collector[otel]==1.10.1"
 BUILDKITE_ANALYTICS_OTEL_ENABLED=true pytest
 ```
 
