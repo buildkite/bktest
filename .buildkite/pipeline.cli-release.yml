@@ -52,7 +52,7 @@ steps:
         depends_on: cli-sync-legacy
         allowed_teams: [test-engine]
         prompt: |-
-          Open the test-engine-client PR from the build summary.
+          Open the test-engine-client PR from Build annotations.
           Continue after review, CI and merge, or if preparation reports no changes.
           The next job verifies the merge, tags the legacy Go version and publishes both GitHub releases.
 
@@ -108,29 +108,34 @@ steps:
               propagate-uid-gid: true
               environment: [BUILDKITE_BUILD_ID, BUILDKITE_TAG]
 
-      - label: ":linux: Publish and verify {{matrix.format}} {{matrix.arch}}"
+      - label: ":linux: Publish and verify DEB packages"
         key: cli-promote-native
         if: build.tag =~ /^v3[.][0-9]+[.][0-9]+$$/
         # Buildkite also waits for the upload jobs the dispatcher adds.
         depends_on: cli-files-dispatch
         concurrency: 1
         concurrency_group: bktest-release/cli-native
-        command: python3 -B packaging/cli/publish_distribution_job.py native {{matrix.format}} {{matrix.arch}}
-        matrix:
-          setup:
-            format: [deb, rpm]
-            arch: [amd64, arm64]
-        plugins:
+        command: python3 -B packaging/cli/publish_distribution_job.py native deb
+        plugins: &native_plugins
           - docker#v5.13.0:
               image: python:3.13-bookworm
               mount-buildkite-agent: true
               propagate-uid-gid: true
               environment: [BUILDKITE_BUILD_ID, BUILDKITE_TAG]
 
+      - label: ":linux: Publish and verify RPM packages"
+        key: cli-promote-native-rpm
+        if: build.tag =~ /^v3[.][0-9]+[.][0-9]+$$/
+        depends_on: cli-files-dispatch
+        concurrency: 1
+        concurrency_group: bktest-release/cli-native-rpm
+        command: python3 -B packaging/cli/publish_distribution_job.py native rpm
+        plugins: *native_plugins
+
       - label: ":brew: Open the official Homebrew formula PR"
         key: cli-promote-tap
         if: build.tag =~ /^v3[.][0-9]+[.][0-9]+$$/
-        depends_on: cli-promote-native
+        depends_on: [cli-promote-native, cli-promote-native-rpm]
         concurrency: 1
         concurrency_group: bktest-release/cli-tap
         command: python3 -B packaging/cli/promote_tap.py prepare
@@ -142,7 +147,7 @@ steps:
         depends_on: cli-promote-tap
         allowed_teams: [test-engine]
         prompt: |-
-          Open the homebrew-buildkite PR from the build summary.
+          Open the homebrew-buildkite PR from Build annotations.
           Continue after review, CI and merge, or if preparation reports no changes.
           The build verifies the formula and alias on master before pushing images and moving Latest.
 
@@ -151,6 +156,10 @@ steps:
         if: build.tag =~ /^v3[.][0-9]+[.][0-9]+$$/
         depends_on: cli-tap-merged
         command: python3 -B packaging/cli/promote_tap.py verify
+        retry:
+          automatic:
+            - exit_status: 75 # GitHub rate limited the read-only PR lookup.
+              limit: 1
         plugins:
           - docker#v5.13.0:
               image: python:3.13-bookworm

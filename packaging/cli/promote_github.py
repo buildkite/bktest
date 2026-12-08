@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from publish import open_stage
-from publish_github import GitHubRelease
+from publish_github import GitHubRelease, release_notes
 from release_input import approved_input
 
 
@@ -26,8 +26,9 @@ def main():
         legacy = subprocess.check_output(['buildkite-agent', 'meta-data', 'get', 'cli-legacy-source'], text=True).strip()
         token = os.environ['GH_TOKEN']
         with open_stage(Path(archive), sha, tag, source) as stage:
+            notes = release_notes(stage.version, stage.source)
             for repo in ('bktest', 'test-engine-client'):
-                destination = GitHubRelease(repo, legacy, token)
+                destination = GitHubRelease(repo, legacy, token, notes)
                 release, missing = destination.inspect(stage)
                 if not release or release['draft'] or missing:
                     raise ValueError(f'{repo}: versioned release not complete')

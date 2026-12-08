@@ -83,27 +83,36 @@ def upload(asset, fmt, registry):
         raise ValueError(f'{asset.path.name}: upload not confirmed (HTTP {result.stdout}); verify before retrying')
 
 
-def publish_pair(stage, fmt, arch):
+def publish_format(stage, fmt):
     registry = f'https://packages.buildkite.com/buildkite/test-engine-client-{fmt}'
     with tempfile.TemporaryDirectory() as temp:
         scratch = Path(temp)
         subprocess.run(['gpg', '--batch', '--dearmor', '--output', scratch / 'key.gpg'],
                        input=read(f'{registry}/gpgkey'), check=True)
-        # Wait for bktec in the signed index before exposing the bktest metapackage.
+        # Let both architectures index together, but verify bktec before exposing bktest.
         for package in ('bktec', 'bktest'):
-            asset = stage.assets[native_path(package, stage.version, arch, fmt)]
-            check = (registry, fmt, arch, scratch, package, stage.version, asset.sha256)
-            if not indexed(*check):
+            pending = {}
+            for arch in ('amd64', 'arm64'):
+                asset = stage.assets[native_path(package, stage.version, arch, fmt)]
+                check = (registry, fmt, arch, scratch, package, stage.version, asset.sha256)
+                if indexed(*check):
+                    print(f'Verified {asset.path.name} sha256:{asset.sha256}', flush=True)
+                else:
+                    pending[check] = asset
+            for asset in pending.values():
                 upload(asset, fmt, registry)
-                for _ in range(24):
-                    time.sleep(10)
+            for _ in range(24):
+                if not pending:
+                    break
+                time.sleep(10)
+                for check, asset in list(pending.items()):
                     try:
                         if indexed(*check):
-                            break
+                            print(f'Verified {asset.path.name} sha256:{asset.sha256}', flush=True)
+                            del pending[check]
                     except (OSError, subprocess.CalledProcessError) as error:
                         # The index may be mid-update; a conflicting package still fails.
                         print(f'Index not readable yet: {error}', flush=True)
-                else:
-                    raise ValueError(f'{asset.path.name} not indexed yet; verify upload before retrying')
-            print(f'Verified {asset.path.name} sha256:{asset.sha256}', flush=True)
-
+            if pending:
+                names = ', '.join(asset.path.name for asset in pending.values())
+                raise ValueError(f'{names} not indexed yet; verify upload before retrying')
