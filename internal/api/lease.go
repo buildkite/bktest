@@ -36,6 +36,9 @@ type Lease struct {
 	ID        string         `json:"id"`
 	ExpiresAt time.Time      `json:"expires_at"`
 	Attempts  []LeaseAttempt `json:"attempts"`
+	// Retry marks a job retry lease. Its attempts never return to the pool's
+	// queue, and the job can't lease their entries again once released.
+	Retry bool `json:"-"`
 }
 
 type LeaseResponse struct {
@@ -92,6 +95,9 @@ func (c *Client) acquireLease(ctx context.Context, poolID, operation string) (Le
 	var result LeaseResponse
 	key := uuid.NewV7().String()
 	err := c.leaseRequest(ctx, poolID, operation, &key, map[string]int{"lease_ttl_seconds": 600}, &result, true)
+	if result.Lease != nil {
+		result.Lease.Retry = operation == "/retry"
+	}
 	if err == nil && result.Lease != nil && result.Lease.ID != key {
 		// Without the key a retry may have leased attempts that nothing will run.
 		return result, fmt.Errorf("scheduler returned lease %s for idempotency key %s", result.Lease.ID, key)

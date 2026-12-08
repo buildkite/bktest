@@ -516,6 +516,49 @@ func TestPoolExecRetriedJobRecordsRetryAttempts(t *testing.T) {
 	}
 }
 
+// A retry lease acquired before the runner starts goes back to the pool when
+// the runner never takes it, instead of holding the pool until it expires.
+func TestPoolExecReleasesRetryLeaseWhenRunnerNeverStarts(t *testing.T) {
+	var leased, released []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := "/v2/organizations/org/test-scheduler/pools/existing"
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == base:
+			fmt.Fprint(w, `{"id":"existing","state":"consumed","muted_tests":[]}`)
+		case r.Method == http.MethodPost && r.URL.Path == base+"/leases/retry":
+			leased = append(leased, r.Header.Get("Idempotency-Key"))
+			fmt.Fprintf(w, `{"lease":{"id":%q,"expires_at":%q,"attempts":[{"id":"attempt","selector_type":"test_plan_test_case_v1","selector":{"format":"file","path":"a"}}]},"pool":{"id":"existing","state":"consuming"}}`, leased[0], time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
+		case r.Method == http.MethodPost && r.URL.Path == base+"/leases/release":
+			var body struct {
+				Leases []struct {
+					ID string `json:"id"`
+				} `json:"leases"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Leases) != 1 {
+				t.Errorf("release=%+v err=%v", body, err)
+				return
+			}
+			released = append(released, body.Leases[0].ID)
+			fmt.Fprint(w, `{}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	cfg := config.New()
+	cfg.PoolID, cfg.OrganizationSlug, cfg.SuiteSlug = "existing", "org", "suite"
+	cfg.JobID, cfg.JobRetryCount = "job", 1
+	cfg.ServerBaseURL, cfg.AccessToken, cfg.OIDC = server.URL, "header.payload.signature", false
+	err := PoolExec(context.Background(), &cfg, "", []string{"sleep", "60"}, 0, runnerexec.Options{StartupTimeout: 200 * time.Millisecond, ShutdownTimeout: time.Second})
+	if err == nil || !strings.Contains(err.Error(), "runner startup timeout") {
+		t.Fatalf("err=%v, want runner startup timeout", err)
+	}
+	if len(leased) != 1 || !slices.Equal(released, leased) {
+		t.Fatalf("released=%q, want the unused retry lease", released)
+	}
+}
+
 // The empty lease that ends a retried job's original run is followed at once by
 // a retry lease, so the worker doesn't stop before rerunning its failures.
 func TestJobRetrySchedulerLeasesRetriesWhenOriginalRunEnds(t *testing.T) {

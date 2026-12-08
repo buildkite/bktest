@@ -142,6 +142,9 @@ func poolWork(ctx context.Context, cfg *config.Config, files string, retries int
 		return fmt.Errorf("test pool %s is missing its muted tests snapshot", pool.ID)
 	}
 	debug.Printf("Pool ready (state=%s); starting runner", pool.State)
+	if retry != nil {
+		defer retry.releaseGranted(pool.ID)
+	}
 	return runPool(ctx, scheduler, pool, retries, cfg.JobRetryCount, leaseLog, run, checkJob)
 }
 
@@ -188,6 +191,24 @@ func (r *jobRetryScheduler) AcquireLease(ctx context.Context, poolID string) (ap
 		return retryResponse, err
 	}
 	return response, nil
+}
+
+// releaseGranted returns a retry lease acquired before the runner started, if
+// the runner never took it, so other jobs' outcome checks don't wait for it to
+// expire.
+func (r *jobRetryScheduler) releaseGranted(poolID string) {
+	r.mu.Lock()
+	granted := r.granted
+	r.granted = nil
+	r.mu.Unlock()
+	if granted == nil {
+		return
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), granted.Lease.ExpiresAt)
+	defer cancel()
+	if err := r.ReleaseLease(ctx, poolID, granted.Lease.ID); err != nil {
+		leaseLog.Printf("Failed to release unused retry lease %s: %v", granted.Lease.ID, err)
+	}
 }
 
 func (r *jobRetryScheduler) acquireRetry(ctx context.Context, poolID string) (api.LeaseResponse, bool, error) {
