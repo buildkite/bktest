@@ -1,5 +1,7 @@
 # Changelog
 ## Unreleased
+
+## 3.8.1 - 2026-12-09
 - Fix Jest and Vitest local retries recording an extra skipped execution for every test that didn't run again, when bktest uploads results.
 
 ## 3.8.0 - 2026-12-08
