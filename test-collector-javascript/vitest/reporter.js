@@ -15,6 +15,8 @@ import { warn, describeError } from '../util/otel/warn.js'
 import testEngineRecord from './testEngineRecord.js'
 import testIds from './otelIds.js'
 
+const vitestMajor = Number(version.split('.')[0])
+
 class VitestBuildkiteTestEngineReporter {
   constructor(options) {
     this._options = options;
@@ -234,8 +236,9 @@ class VitestBuildkiteTestEngineReporter {
   // as tests skipped on purpose. bktest retries failed tests with a name
   // pattern, so the tests left out didn't run again and shouldn't be recorded.
   // Match as Vitest does: with String.match, which ignores a global pattern's
-  // lastIndex, against suite and test names joined with " > " in Vitest 5 and
-  // spaces before. Watch mode changes the pattern in configOverride.
+  // lastIndex, against suite and test names joined with spaces. Vitest 5 matches
+  // fullTestName, joined with " > ", which Vitest 4 sets but doesn't match.
+  // Watch mode changes the pattern in configOverride.
   ranByName(test) {
     const override = this._ctx.configOverride
     const pattern = override && 'testNamePattern' in override ? override.testNamePattern : this._ctx.config.testNamePattern
@@ -243,7 +246,7 @@ class VitestBuildkiteTestEngineReporter {
     const titles = []
     for (let parent = test.parent; parent.type === 'suite'; parent = parent.parent) titles.unshift(parent.name)
     titles.push(test.name)
-    return Boolean((test.task.fullTestName ?? titles.join(' ')).match(pattern))
+    return Boolean((vitestMajor >= 5 ? test.task.fullTestName : titles.join(' ')).match(pattern))
   }
 
   // Match the JSON reporter's file-wide window, falling back to the run start
