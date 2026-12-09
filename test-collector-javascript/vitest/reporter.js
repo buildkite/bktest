@@ -29,7 +29,7 @@ class VitestBuildkiteTestEngineReporter {
   onInit(ctx) {
     this._start = Date.now()
     this._paths = new Paths({ rootDir: ctx.config.root }, this._testEnv.location_prefix)
-    this._testNamePattern = ctx.config.testNamePattern
+    this._ctx = ctx
     globalThis[Symbol.for('buildkite.vitest.reporter')] = { shutdown: () => this._finish() }
     if (this._otelEnabled && ctx.config.watch) {
       warn('Vitest OpenTelemetry mode is disabled in watch mode; use vitest run to upload results.')
@@ -233,14 +233,17 @@ class VitestBuildkiteTestEngineReporter {
   // Vitest reports the tests --testNamePattern filters out as skipped, the same
   // as tests skipped on purpose. bktest retries failed tests with a name
   // pattern, so the tests left out didn't run again and shouldn't be recorded.
-  // Vitest 5 matches suite and test names joined with " > ", and earlier
-  // versions join them with spaces.
+  // Match as Vitest does: with String.match, which ignores a global pattern's
+  // lastIndex, against suite and test names joined with " > " in Vitest 5 and
+  // spaces before. Watch mode changes the pattern in configOverride.
   ranByName(test) {
-    if (!this._testNamePattern) return true
+    const override = this._ctx.configOverride
+    const pattern = override && 'testNamePattern' in override ? override.testNamePattern : this._ctx.config.testNamePattern
+    if (!pattern) return true
     const titles = []
     for (let parent = test.parent; parent.type === 'suite'; parent = parent.parent) titles.unshift(parent.name)
     titles.push(test.name)
-    return this._testNamePattern.test(test.task.fullTestName ?? titles.join(' '))
+    return Boolean((test.task.fullTestName ?? titles.join(' ')).match(pattern))
   }
 
   // Match the JSON reporter's file-wide window, falling back to the run start

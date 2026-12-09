@@ -111,6 +111,15 @@ describe('examples/vitest', () => {
 		else expect(tests).toContainEqual(['', '1 + 2 to equal 3', 'skipped']);
 	}, 10000);
 
+	test('it keeps every test a global --testNamePattern matched', async () => {
+		await promisify(exec)('vitest run --config global-pattern.config.js example.test.js', { cwd, env }).catch(error => error);
+
+		expect(uploads).toHaveLength(1);
+		const names = uploads[0].body.data.map(test => test.name);
+		expect(names).toEqual(expect.arrayContaining(['1 + 2 to equal 3', '40 + 1 equal 42']));
+		if (vitestMajor >= 3) expect(names).toHaveLength(2);
+	}, 10000);
+
 	describe('when token is defined through reporter options', () => {
 		test('it uses the correct token', (done) => {
 			exec('vitest run --config token.config.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, () => {
