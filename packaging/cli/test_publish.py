@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from promote_github import promote_latest
 import publish
 import verify_stage
 from publish_github import GitHubRelease, release_notes
@@ -139,6 +140,8 @@ class ReleaseApi(BaseHTTPRequestHandler):
                 if query['page'] == ['1']:
                     return self.reply([{'tag_name': 'test-collector-js/v1.2.3'}], headers={'Link': '<page2>; rel="next"'})
                 return self.reply([release] if release else [])
+            if path == 'releases/latest':
+                return self.reply(fixture.latest[repo])
             if path == f'releases/{release_id}/assets' and release:
                 return self.reply(list(assets.values()))
             if path.startswith('releases/assets/') and self.headers.get('Accept') == 'application/octet-stream':
@@ -179,6 +182,10 @@ class ReleaseApi(BaseHTTPRequestHandler):
             return self.reply(assets[name], 201)
         if self.command == 'PATCH' and path == f'releases/{release_id}' and release:
             payload = json.loads(raw)
+            if payload == {'make_latest': 'true'} and not release['draft'] and not release['prerelease']:
+                fixture.writes.append((repo, 'promote', release_id))
+                fixture.latest[repo] = release
+                return self.reply(release)
             fixture.writes.append((repo, 'publish', payload))
             if payload != {'draft': False, 'make_latest': 'false'} or not release['draft']:
                 return self.reply({}, 422)
@@ -233,6 +240,7 @@ class PublicationTest(unittest.TestCase):
 
     def setUp(self):
         self.releases = {}
+        self.latest = {repo: {'id': 1, 'tag_name': 'v3.999999.98'} for repo in REPOS}
         self.remote = {repo: {} for repo in REPOS}
         self.downloads = {}
         self.reads, self.writes = [], []
@@ -250,13 +258,45 @@ class PublicationTest(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
 
-    def run_driver(self, *, apply=False):
+    def run_driver(self, *, apply=False, promote=False):
         with publish.open_stage(self.archive, digest(self.archive), self.tag, CANONICAL) as release, redirect_stdout(io.StringIO()):
             with patch('publish_github.subprocess.check_output', return_value=self.changelog):
                 notes = release_notes(release.version, release.source)
             destinations = tuple(GitHubRelease(repo, LEGACY, TOKEN, notes, api=self.origin, uploads=self.origin)
                                  for repo in REPOS)
-            publish.reconcile(release, destinations, apply=apply)
+            if promote:
+                promote_latest(release, destinations)
+            else:
+                publish.reconcile(release, destinations, apply=apply)
+
+    def test_promotes_both_repositories_without_rewriting_an_already_promoted_release(self):
+        self.run_driver(apply=True)
+        self.writes.clear()
+        self.run_driver(promote=True)
+        self.assertEqual({(repo, action) for repo, action, _ in self.writes},
+                         {(repo, 'promote') for repo in REPOS})
+        self.assertEqual(self.latest, self.releases)
+
+        self.latest['test-engine-client'] = {'id': 1, 'tag_name': 'v3.999999.98'}
+        self.writes.clear()
+        self.run_driver(promote=True)
+        self.assertEqual(self.writes, [('test-engine-client', 'promote', 20)])
+        self.assertEqual(self.latest, self.releases)
+
+    def test_does_not_promote_either_repository_if_legacy_is_incomplete_or_latest_is_newer(self):
+        self.run_driver(apply=True)
+        self.writes.clear()
+        self.releases['test-engine-client']['draft'] = True
+        with self.assertRaisesRegex(ValueError, 'test-engine-client: versioned release not complete'):
+            self.run_driver(promote=True)
+        self.assertEqual(self.writes, [])
+
+        self.releases['test-engine-client']['draft'] = False
+        for repo in REPOS:
+            with self.subTest(repo=repo), patch.dict(self.latest, {repo: {'id': 2, 'tag_name': 'v3.1000000.0'}}):
+                with self.assertRaisesRegex(ValueError, 'GitHub Latest is already newer'):
+                    self.run_driver(promote=True)
+                self.assertEqual(self.writes, [])
 
     def test_resume_draft_and_verify_exact_inventory_in_both_repositories(self):
         self.run_driver()

@@ -32,6 +32,8 @@ the prefixed tags below. Follow the [CLI release guide](docs/cli-release.md).
 5. Verify the version on its package registry, then create a
    [GitHub release](https://github.com/buildkite/bktest/releases/new) from the
    existing prefixed tag. Include a short summary and a link to the package.
+   Leave **Set as the latest release** unchecked. GitHub Latest is reserved
+   for the stable CLI.
 
 Treat pushed release tags and published package versions as immutable. Never
 put registry credentials in this repository or in release notes.
