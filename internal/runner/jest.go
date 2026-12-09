@@ -154,6 +154,7 @@ type JestExample struct {
 	Status         string   `json:"status"`
 	Title          string   `json:"title"`
 	AncestorTitles []string `json:"ancestorTitles"`
+	Duration       *float64 `json:"duration"`
 	Location       struct {
 		Line   int
 		Column int
@@ -257,10 +258,11 @@ func parseJestBatchReport(data []byte) (ParsedReport, error) {
 
 // OmitNotRunJestTests removes the tests that didn't run from a Jest or Vitest
 // report of a retry. Retries filter tests with --testNamePattern, and Jest and
-// Vitest report the tests the pattern leaves out as pending, skipped or todo,
-// although they didn't run again. Every test that ran reported passed or failed,
-// however the runner matched the pattern, so these are kept. Tests skipped on
-// purpose were already recorded by the first run.
+// Vitest report the tests the pattern leaves out as pending, skipped or todo
+// with no duration, although they didn't run again. Tests that ran have a
+// duration, however the runner matched the pattern, including a Vitest test
+// that skipped itself with ctx.skip(). Tests skipped on purpose were already
+// recorded by the first run.
 func OmitNotRunJestTests(data []byte) ([]byte, error) {
 	var report map[string]json.RawMessage
 	if err := json.Unmarshal(data, &report); err != nil {
@@ -286,9 +288,11 @@ func OmitNotRunJestTests(data []byte) ([]byte, error) {
 			}
 			switch example.Status {
 			case "pending", "skipped", "todo", "disabled":
-			default:
-				kept = append(kept, assertion)
+				if example.Duration == nil {
+					continue
+				}
 			}
+			kept = append(kept, assertion)
 		}
 		var err error
 		if file["assertionResults"], err = json.Marshal(kept); err != nil {
