@@ -486,7 +486,8 @@ func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Confi
 		return
 	}
 	if len(retried) > 0 && format == "jest-json" {
-		if filtered, err := omitUnretriedTests(path, retried); err != nil {
+		_, ignoreCase := testRunner.(runner.Jest)
+		if filtered, err := omitUnretriedTests(path, retried, ignoreCase); err != nil {
 			fmt.Printf("Buildkite Test Engine Client: Uploading the full retry report, which records the tests that didn't run again as skipped: %v\n", err)
 		} else {
 			defer os.Remove(filtered)
@@ -501,12 +502,12 @@ func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Confi
 
 // omitUnretriedTests writes a copy of a Jest or Vitest retry report with only
 // the retried tests, leaving the runner's report as it ran, and returns its path.
-func omitUnretriedTests(path string, retried []plan.TestCase) (string, error) {
+func omitUnretriedTests(path string, retried []plan.TestCase, ignoreCase bool) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	filtered, err := runner.OmitUnretriedJestTests(data, retried)
+	filtered, err := runner.OmitUnretriedJestTests(data, retried, ignoreCase)
 	if err != nil {
 		return "", err
 	}

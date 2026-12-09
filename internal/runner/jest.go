@@ -259,8 +259,15 @@ func parseJestBatchReport(data []byte) (ParsedReport, error) {
 // Vitest report of a retry. Retries filter tests with --testNamePattern, and
 // Jest and Vitest report the tests the pattern leaves out as pending or skipped
 // although they didn't run again. Tests match by full name, like the pattern,
-// so tests skipped on purpose stay in the reports of earlier runs.
-func OmitUnretriedJestTests(data []byte, retried []plan.TestCase) ([]byte, error) {
+// so tests skipped on purpose stay in the reports of earlier runs. Jest's
+// pattern ignores case and Vitest's doesn't, so callers set ignoreCase for Jest.
+func OmitUnretriedJestTests(data []byte, retried []plan.TestCase, ignoreCase bool) ([]byte, error) {
+	key := func(fullName string) string {
+		if ignoreCase {
+			return strings.ToLower(fullName)
+		}
+		return fullName
+	}
 	keep := make(map[string]bool, len(retried))
 	for _, testCase := range retried {
 		// Build full names like the retry command does, without trimming names.
@@ -268,7 +275,7 @@ func OmitUnretriedJestTests(data []byte, retried []plan.TestCase) ([]byte, error
 		if testCase.Scope != "" {
 			fullName = testCase.Scope + " " + testCase.Name
 		}
-		keep[fullName] = true
+		keep[key(fullName)] = true
 	}
 
 	var report map[string]json.RawMessage
@@ -293,7 +300,7 @@ func OmitUnretriedJestTests(data []byte, retried []plan.TestCase) ([]byte, error
 			if err := json.Unmarshal(assertion, &example); err != nil {
 				return nil, err
 			}
-			if keep[strings.Join(append(slices.Clone(example.AncestorTitles), example.Title), " ")] {
+			if keep[key(strings.Join(append(slices.Clone(example.AncestorTitles), example.Title), " "))] {
 				kept = append(kept, assertion)
 			}
 		}
