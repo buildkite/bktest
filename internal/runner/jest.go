@@ -255,29 +255,13 @@ func parseJestBatchReport(data []byte) (ParsedReport, error) {
 	return parsed, nil
 }
 
-// OmitUnretriedJestTests removes the tests that weren't retried from a Jest or
-// Vitest report of a retry. Retries filter tests with --testNamePattern, and
-// Jest and Vitest report the tests the pattern leaves out as pending or skipped
-// although they didn't run again. Tests match by full name, like the pattern,
-// so tests skipped on purpose stay in the reports of earlier runs. Jest's
-// pattern ignores case and Vitest's doesn't, so callers set ignoreCase for Jest.
-func OmitUnretriedJestTests(data []byte, retried []plan.TestCase, ignoreCase bool) ([]byte, error) {
-	key := func(fullName string) string {
-		if ignoreCase {
-			return strings.ToLower(fullName)
-		}
-		return fullName
-	}
-	keep := make(map[string]bool, len(retried))
-	for _, testCase := range retried {
-		// Build full names like the retry command does, without trimming names.
-		fullName := testCase.Name
-		if testCase.Scope != "" {
-			fullName = testCase.Scope + " " + testCase.Name
-		}
-		keep[key(fullName)] = true
-	}
-
+// OmitNotRunJestTests removes the tests that didn't run from a Jest or Vitest
+// report of a retry. Retries filter tests with --testNamePattern, and Jest and
+// Vitest report the tests the pattern leaves out as pending, skipped or todo,
+// although they didn't run again. Every test that ran reported passed or failed,
+// however the runner matched the pattern, so these are kept. Tests skipped on
+// purpose were already recorded by the first run.
+func OmitNotRunJestTests(data []byte) ([]byte, error) {
 	var report map[string]json.RawMessage
 	if err := json.Unmarshal(data, &report); err != nil {
 		return nil, err
@@ -300,7 +284,9 @@ func OmitUnretriedJestTests(data []byte, retried []plan.TestCase, ignoreCase boo
 			if err := json.Unmarshal(assertion, &example); err != nil {
 				return nil, err
 			}
-			if keep[key(strings.Join(append(slices.Clone(example.AncestorTitles), example.Title), " "))] {
+			switch example.Status {
+			case "pending", "skipped", "todo", "disabled":
+			default:
 				kept = append(kept, assertion)
 			}
 		}

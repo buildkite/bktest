@@ -471,9 +471,9 @@ func createTimestamp() string {
 	return time.Now().Format(time.RFC3339Nano)
 }
 
-// uploadResults uploads the runner's result file. retried lists the tests a
-// retry ran, and is empty for a first run.
-func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Config, testRunner runner.TestRunner, retried []plan.TestCase) {
+// uploadResults uploads the runner's result file. retry reports that a retry
+// wrote the file.
+func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Config, testRunner runner.TestRunner, retry bool) {
 	if !cfg.UploadResults || cfg.UploadToken == "" {
 		return
 	}
@@ -485,9 +485,8 @@ func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Confi
 	if _, err := os.Stat(path); err != nil {
 		return
 	}
-	if len(retried) > 0 && format == "jest-json" {
-		_, ignoreCase := testRunner.(runner.Jest)
-		if filtered, err := omitUnretriedTests(path, retried, ignoreCase); err != nil {
+	if retry && format == "jest-json" {
+		if filtered, err := omitNotRunTests(path); err != nil {
 			fmt.Printf("Buildkite Test Engine Client: Uploading the full retry report, which records the tests that didn't run again as skipped: %v\n", err)
 		} else {
 			defer os.Remove(filtered)
@@ -500,14 +499,14 @@ func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Confi
 	}
 }
 
-// omitUnretriedTests writes a copy of a Jest or Vitest retry report with only
-// the retried tests, leaving the runner's report as it ran, and returns its path.
-func omitUnretriedTests(path string, retried []plan.TestCase, ignoreCase bool) (string, error) {
+// omitNotRunTests writes a copy of a Jest or Vitest retry report with only the
+// tests that ran, leaving the runner's report as it was written, and returns its path.
+func omitNotRunTests(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	filtered, err := runner.OmitUnretriedJestTests(data, retried, ignoreCase)
+	filtered, err := runner.OmitNotRunJestTests(data)
 	if err != nil {
 		return "", err
 	}
@@ -585,11 +584,7 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 			runErr = err
 		}
 
-		var retried []plan.TestCase
-		if attemptCount > 0 {
-			retried = *testsCases
-		}
-		uploadResults(ctx, apiClient, cfg, testRunner, retried)
+		uploadResults(ctx, apiClient, cfg, testRunner, attemptCount > 0)
 
 		if attemptCount == 0 {
 			*timeline = append(*timeline, api.Timeline{

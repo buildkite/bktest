@@ -694,55 +694,32 @@ func TestParseNativeJestReport(t *testing.T) {
 	}
 }
 
-func TestOmitUnretriedJestTests(t *testing.T) {
-	report := `{"numTotalTests":5,"testResults":[
-		{"name":"/app/math.test.js","status":"failed","assertionResults":[
-			{"ancestorTitles":["math"],"title":"adds","status":"pending"},
-			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}},
-			{"ancestorTitles":["math"],"title":"flaky ","status":"passed"}
-		]},
-		{"name":"/app/other.test.js","status":"passed","assertionResults":[
-			{"ancestorTitles":[],"title":"math divides","status":"passed"},
-			{"ancestorTitles":["Math"],"title":"Divides","status":"passed"},
-			{"ancestorTitles":["math"],"title":"divide","status":"skipped"},
-			{"ancestorTitles":["math"],"title":"divides","status":"passed"}
+func TestOmitNotRunJestTests(t *testing.T) {
+	// A Vitest 5 retry of "a > b c" with the pattern ^(a b c|a > b c)$ runs the
+	// top-level "a > b c" too, but not "a b > c", which Jest would run. Status,
+	// not the name, tells which tests ran.
+	report := `{"numTotalTests":6,"testResults":[
+		{"name":"/app/a.test.js","status":"failed","assertionResults":[
+			{"ancestorTitles":["a"],"title":"b c","status":"failed","location":{"line":3,"column":3}},
+			{"ancestorTitles":["a b"],"title":"c","status":"skipped"},
+			{"ancestorTitles":[],"title":"a > b c","status":"passed"},
+			{"ancestorTitles":["a"],"title":"other","status":"pending"},
+			{"ancestorTitles":["a"],"title":"later","status":"todo"}
 		]},
 		{"name":"/app/broken.test.js","status":"failed","message":"Cannot find module","assertionResults":[]}
 	]}`
-	// Retries filter by full name, so tests in other files with the same full
-	// name ran again too, even with a different scope. Names keep their
-	// whitespace, as in the retry command.
-	retried := []plan.TestCase{{Scope: "math", Name: "divides", Path: "math.test.js"}, {Scope: "math", Name: "flaky ", Path: "math.test.js"}}
 
-	want := func(otherCase string) string {
-		return `{"numTotalTests":5,"testResults":[
-			{"name":"/app/math.test.js","status":"failed","assertionResults":[
-				{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}},
-				{"ancestorTitles":["math"],"title":"flaky ","status":"passed"}
-			]},
-			{"name":"/app/other.test.js","status":"passed","assertionResults":[
-				{"ancestorTitles":[],"title":"math divides","status":"passed"},` + otherCase + `
-				{"ancestorTitles":["math"],"title":"divides","status":"passed"}
-			]},
-			{"name":"/app/broken.test.js","status":"failed","message":"Cannot find module","assertionResults":[]}
-		]}`
+	got, err := OmitNotRunJestTests([]byte(report))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	// Jest's pattern ignores case, so "Math Divides" ran again; Vitest's doesn't.
-	cases := map[string]struct {
-		ignoreCase bool
-		want       string
-	}{
-		"Jest":   {true, want(`{"ancestorTitles":["Math"],"title":"Divides","status":"passed"},`)},
-		"Vitest": {false, want("")},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			got, err := OmitUnretriedJestTests([]byte(report), retried, tc.ignoreCase)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assert.JSONEq(t, tc.want, string(got))
-		})
-	}
+	want := `{"numTotalTests":6,"testResults":[
+		{"name":"/app/a.test.js","status":"failed","assertionResults":[
+			{"ancestorTitles":["a"],"title":"b c","status":"failed","location":{"line":3,"column":3}},
+			{"ancestorTitles":[],"title":"a > b c","status":"passed"}
+		]},
+		{"name":"/app/broken.test.js","status":"failed","message":"Cannot find module","assertionResults":[]}
+	]}`
+	assert.JSONEq(t, want, string(got))
 }
