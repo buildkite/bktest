@@ -210,8 +210,8 @@ export BUILDKITE_TEST_ENGINE_RETRY_CMD="npx vitest run \
 export BUILDKITE_TEST_ENGINE_UPLOAD_RESULTS=false
 ```
 
-The JSON file is for bktec, not collector uploads. Name-filtered retries also
-upload excluded tests as skipped.
+The JSON file is for bktec, not collector uploads. Name-filtered retries upload
+only the tests that ran again.
 
 <a id="limitations"></a>
 
@@ -343,7 +343,7 @@ keep it in `NODE_OPTIONS`.
 ## Billing
 
 Test spans count as test executions, like JSON uploads, at no extra charge.
-This includes each Jest/Playwright retry attempt and Vitest's name-filtered skips.
+This includes each Jest/Playwright retry attempt.
 Children are billed by data ingested and require a plan that includes them.
 Playwright records all step categories, so review volume before enabling a large suite.
 
