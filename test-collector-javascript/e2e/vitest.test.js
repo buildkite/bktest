@@ -102,7 +102,10 @@ describe('examples/vitest', () => {
 	}, 10000);
 
 	test('it omits the tests --testNamePattern filtered out', async () => {
-		await promisify(exec)("npm test -- example.test.js -t 'equal 42'", { cwd, env }).catch(error => error);
+		// Anchor the nested name with the version's suite separator, so a reporter
+		// joining names differently from Vitest drops the test that ran.
+		const separator = vitestMajor >= 5 ? ' > ' : ' ';
+		await promisify(exec)(`npm test -- example.test.js -t '^sum${separator}40 \\+ 1 equal 42$'`, { cwd, env }).catch(error => error);
 
 		expect(uploads).toHaveLength(1);
 		const tests = uploads[0].body.data.map(test => [test.scope, test.name, test.result]);
