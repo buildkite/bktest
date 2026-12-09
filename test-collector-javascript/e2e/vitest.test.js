@@ -94,10 +94,21 @@ describe('examples/vitest', () => {
 		await promisify(exec)("npm test -- passed.test.js -t 'is skipped$|is pending$'", { cwd, env });
 
 		expect(uploads).toHaveLength(1);
-		expect(uploads[0].body.data).toHaveLength(4);
+		// Vitest 3+ omits the tests the name pattern filtered out.
+		expect(uploads[0].body.data).toHaveLength(vitestMajor >= 3 ? 2 : 4);
 		for (const test of uploads[0].body.data) {
 			expect(test.history).toEqual({ section: 'top', start_at: 0, end_at: 0, duration: null });
 		}
+	}, 10000);
+
+	test('it omits the tests --testNamePattern filtered out', async () => {
+		await promisify(exec)("npm test -- example.test.js -t 'equal 42'", { cwd, env }).catch(error => error);
+
+		expect(uploads).toHaveLength(1);
+		const tests = uploads[0].body.data.map(test => [test.scope, test.name, test.result]);
+		// The Vitest 1–2 reporter still reports them as skipped.
+		if (vitestMajor >= 3) expect(tests).toEqual([['sum', '40 + 1 equal 42', 'failed']]);
+		else expect(tests).toContainEqual(['', '1 + 2 to equal 3', 'skipped']);
 	}, 10000);
 
 	describe('when token is defined through reporter options', () => {

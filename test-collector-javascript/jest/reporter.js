@@ -8,6 +8,7 @@ const Paths = require('../util/paths')
 const { resolveSettings, publishSettings, credentialFor } = require('../util/otel/config')
 const { warn, describeError } = require('../util/otel/warn')
 const testEngineRecord = require('./testEngineRecord')
+const ranByName = require('./ranByName')
 
 const jestVersion = (rootDir) => {
   try { return require(require.resolve('jest/package.json', { paths: [rootDir] })).version } catch { return undefined }
@@ -39,6 +40,7 @@ class JestBuildkiteTestEngineReporter {
       warn('Could not omit the Jest reporter token from JSON reports; reports may contain credentials. Uploads will still be attempted.')
     }
     this._testResults = []
+    this._ranByName = ranByName(globalConfig)
     this._testEnv = new CI().env('jest')
     this._tags = options?.tags
     this._paths = new Paths(globalConfig, this._testEnv.location_prefix)
@@ -138,7 +140,7 @@ class JestBuildkiteTestEngineReporter {
 
   _addJson(testResult) {
     const prefixedTestPath = this._paths.prefixTestPath(testResult.testFilePath)
-    testResult.testResults.forEach((result) => {
+    testResult.testResults.filter(this._ranByName).forEach((result) => {
       this._testResults.push({
         id: randomUUID(), ...testEngineRecord(result, prefixedTestPath),
         history: { section: 'top', start_at: testResult.perfStats.start, end_at: testResult.perfStats.end, duration: result.duration / 1000 },

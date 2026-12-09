@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jest and Vitest 3+: stop uploading the tests `--testNamePattern` filtered out, which were recorded as skipped although they didn't run. This fixes extra skipped executions when bktest retries failed tests.
 - Redact upload credentials from debug output while keeping test upload details and HTTP status visible. Upload error messages show the HTTP status without the response body.
 
 ## 1.16.1
