@@ -1770,6 +1770,20 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
     expect(result.stderr).toMatch(/TEST RESULTS MISSING: 1 test\.execution span\(s\), 0 child span\(s\) were not acknowledged \(ECONNREFUSED\)/)
   }, 90000)
 
+  test('sends no spans for the tests --testNamePattern filtered out', async () => {
+    server = await startOtlpServer()
+    const result = await run('jest --config otel.config.js example.test.js --testNamePattern "equal 42"', {
+      ...baseEnv,
+      BUILDKITE_TESTS_OTLP_TOKEN: 'relay-token',
+      BUILDKITE_ANALYTICS_TOKEN: 'xyz',
+      BUILDKITE_ANALYTICS_OTLP_ENDPOINT: server.url,
+    })
+
+    expect(result.code).toBe(1)
+    expect(server.spans().map(spanRecord).map(({ scope, name, result }) => [scope, name, result])).toEqual([['sum', '40 + 1 equal 42', 'fail']])
+    expect(result.stderr).not.toMatch(/TEST RESULTS MISSING/)
+  }, 30000)
+
   test('accounts for every span when the endpoint refuses connections for longer than the flush budget', async () => {
     const closed = await startOtlpServer()
     await closed.close()

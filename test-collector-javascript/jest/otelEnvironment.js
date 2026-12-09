@@ -6,6 +6,7 @@ const { readSettings } = require('../util/otel/config')
 const { sessionFor } = require('../util/otel/session')
 const { warn, warnOncePerRun, describeError } = require('../util/otel/warn')
 const testEngineRecord = require('./testEngineRecord')
+const ranByName = require('./ranByName')
 const JestOtelContext = require('./otelContext')
 
 const ROOT_DESCRIBE_BLOCK_NAME = 'ROOT_DESCRIBE_BLOCK'
@@ -115,6 +116,7 @@ class JestOtelEnvironment {
   constructor(config, context) {
     const { globalConfig, projectConfig } = config
     this._buildkite = { session: null, started: false, spans: new Map(), includeLocation: false, formatting: null, projectConfig, testPath: context?.testPath }
+    this._ranByName = ranByName(globalConfig || {})
     let settings
     try {
       settings = readSettings()
@@ -150,7 +152,9 @@ class JestOtelEnvironment {
         // their wrappers already started the test's span; only a previous
         // attempt's span is finished here.
         if (spans.get(event.test)?.endTime !== undefined) this._finish(event.test)
-        this._begin(event.test)
+        // Circus starts tests --testNamePattern filters out, then skips them.
+        // They don't run, so they get no span.
+        if (this._ranByName(assertionResult(event.test, undefined, this._buildkite))) this._begin(event.test)
         break
       }
       case 'hook_start': {

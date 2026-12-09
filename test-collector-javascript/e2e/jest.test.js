@@ -87,6 +87,15 @@ describe('examples/jest', () => {
     })
   }, 10000) // 10s timeout
 
+  test('it omits the tests --testNamePattern filtered out', (done) => {
+    exec('npm test -- --testNamePattern "equal 42"', { cwd, env }, (error, stdout, stderr) => {
+      const json = JSON.parse(stdout.match(/.*Test Engine Sending: ({.*})/m)[1])["data"]
+
+      expect(json.data.map((test) => [test.scope, test.name, test.result])).toEqual([["sum", "40 + 1 equal 42", "failed"]])
+      done()
+    })
+  }, 10000) // 10s timeout
+
   test('it supports test location prefixes for monorepos', (done) => {
     exec('npm test', { cwd, env: { ...env, BUILDKITE_ANALYTICS_LOCATION_PREFIX: "some-sub-dir/" } }, (error, stdout, stderr) => {
       expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);

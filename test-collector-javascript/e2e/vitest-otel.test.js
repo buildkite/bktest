@@ -78,6 +78,22 @@ const runFixture = (files, config = {}, env = {}, args = []) => {
   expect(result.stderr).not.toMatch(/dropped|TEST RESULTS MISSING/)
 }, 30000)
 
+;(supported ? test : test.skip)('sends no spans for the tests --testNamePattern filtered out', async () => {
+  const result = await runFixture({
+    'math.test.js': `
+      import { test, expect, describe } from 'vitest'
+      describe('math', () => {
+        test('adds', () => expect(1 + 1).toBe(2))
+        test('divides', () => expect(1 / 2).toBe(1))
+      })
+    `,
+  }, {}, {}, ['-t', 'divides'])
+  expect(result.code).toBe(1)
+  expect(server.spans().map(s => [s.attributes['buildkite.test.scope'], s.attributes['buildkite.test.name'], s.attributes['test.case.result.status']])).toEqual([['math', 'divides', 'fail']])
+  expect(result.stderr).not.toMatch(/TEST RESULTS MISSING/)
+  expect(result.stderr).not.toContain(drifted)
+}, 30000)
+
 ;(supported ? test : test.skip)('unfinished children do not export otherwise empty phases', async () => {
   const result = await runFixture({
     'open.test.js': `
