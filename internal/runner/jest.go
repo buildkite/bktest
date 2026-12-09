@@ -255,6 +255,55 @@ func parseJestBatchReport(data []byte) (ParsedReport, error) {
 	return parsed, nil
 }
 
+// OmitUnretriedJestTests removes the tests that weren't retried from a Jest or
+// Vitest report of a retry. Retries filter tests with --testNamePattern, and
+// Jest and Vitest report the tests the pattern leaves out as pending or skipped
+// although they didn't run again. Tests match by full name, like the pattern,
+// so tests skipped on purpose stay in the reports of earlier runs.
+func OmitUnretriedJestTests(data []byte, retried []plan.TestCase) ([]byte, error) {
+	keep := make(map[string]bool, len(retried))
+	for _, testCase := range retried {
+		keep[strings.TrimSpace(testCase.Scope+" "+testCase.Name)] = true
+	}
+
+	var report map[string]json.RawMessage
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, err
+	}
+	var files []map[string]json.RawMessage
+	if err := json.Unmarshal(report["testResults"], &files); err != nil {
+		return nil, err
+	}
+	for _, file := range files {
+		if file["assertionResults"] == nil {
+			continue
+		}
+		var assertions []json.RawMessage
+		if err := json.Unmarshal(file["assertionResults"], &assertions); err != nil {
+			return nil, err
+		}
+		kept := []json.RawMessage{}
+		for _, assertion := range assertions {
+			var example JestExample
+			if err := json.Unmarshal(assertion, &example); err != nil {
+				return nil, err
+			}
+			if keep[strings.Join(append(slices.Clone(example.AncestorTitles), example.Title), " ")] {
+				kept = append(kept, assertion)
+			}
+		}
+		var err error
+		if file["assertionResults"], err = json.Marshal(kept); err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	if report["testResults"], err = json.Marshal(files); err != nil {
+		return nil, err
+	}
+	return json.Marshal(report)
+}
+
 func (j Jest) ParseReport(path string) (JestReport, error) {
 	return ParseJestReport(path)
 }

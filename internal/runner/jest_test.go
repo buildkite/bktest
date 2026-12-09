@@ -693,3 +693,38 @@ func TestParseNativeJestReport(t *testing.T) {
 		}
 	}
 }
+
+func TestOmitUnretriedJestTests(t *testing.T) {
+	report := `{"numTotalTests":5,"testResults":[
+		{"name":"/app/math.test.js","status":"failed","assertionResults":[
+			{"ancestorTitles":["math"],"title":"adds","status":"pending"},
+			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}}
+		]},
+		{"name":"/app/other.test.js","status":"passed","assertionResults":[
+			{"ancestorTitles":[],"title":"math divides","status":"passed"},
+			{"ancestorTitles":["math"],"title":"divide","status":"skipped"},
+			{"ancestorTitles":["math"],"title":"divides","status":"passed"}
+		]},
+		{"name":"/app/broken.test.js","status":"failed","message":"Cannot find module","assertionResults":[]}
+	]}`
+	// Retries filter by full name, so tests in other files with the same full
+	// name ran again too, even with a different scope.
+	retried := []plan.TestCase{{Scope: "math", Name: "divides", Path: "math.test.js"}}
+
+	got, err := OmitUnretriedJestTests([]byte(report), retried)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := `{"numTotalTests":5,"testResults":[
+		{"name":"/app/math.test.js","status":"failed","assertionResults":[
+			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}}
+		]},
+		{"name":"/app/other.test.js","status":"passed","assertionResults":[
+			{"ancestorTitles":[],"title":"math divides","status":"passed"},
+			{"ancestorTitles":["math"],"title":"divides","status":"passed"}
+		]},
+		{"name":"/app/broken.test.js","status":"failed","message":"Cannot find module","assertionResults":[]}
+	]}`
+	assert.JSONEq(t, want, string(got))
+}

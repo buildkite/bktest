@@ -14,6 +14,7 @@ import (
 
 	"github.com/buildkite/bktest/v3/internal/api"
 	"github.com/buildkite/bktest/v3/internal/config"
+	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
 )
@@ -46,7 +47,11 @@ func PoolConsume(ctx context.Context, cfg *config.Config, files string, retries 
 		return consumeBatches(ctx, source, func(ctx context.Context, batch runnerexec.Batch, retry bool) runnerexec.Result {
 			result := runPoolCommand(ctx, testRunner, batch, retry)
 			if ctx.Err() == nil {
-				uploadResults(ctx, uploads, cfg, testRunner)
+				var retried []plan.TestCase
+				if retry {
+					retried = batch.Tests
+				}
+				uploadResults(ctx, uploads, cfg, testRunner, retried)
 			}
 			return result
 		})

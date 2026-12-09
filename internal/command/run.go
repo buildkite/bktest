@@ -471,7 +471,9 @@ func createTimestamp() string {
 	return time.Now().Format(time.RFC3339Nano)
 }
 
-func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Config, testRunner runner.TestRunner) {
+// uploadResults uploads the runner's result file. retried lists the tests a
+// retry ran, and is empty for a first run.
+func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Config, testRunner runner.TestRunner, retried []plan.TestCase) {
 	if !cfg.UploadResults || cfg.UploadToken == "" {
 		return
 	}
@@ -479,13 +481,45 @@ func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Confi
 	if format == "" {
 		return
 	}
-	if _, err := os.Stat(testRunner.ResultFilePath()); err != nil {
+	path := testRunner.ResultFilePath()
+	if _, err := os.Stat(path); err != nil {
 		return
 	}
+	if len(retried) > 0 && format == "jest-json" {
+		if filtered, err := omitUnretriedTests(path, retried); err != nil {
+			fmt.Printf("Buildkite Test Engine Client: Uploading the full retry report, which records the tests that didn't run again as skipped: %v\n", err)
+		} else {
+			defer os.Remove(filtered)
+			path = filtered
+		}
+	}
 	fmt.Println("Buildkite Test Engine Client: Uploading test results to Test Engine")
-	if err := apiClient.UploadTestResults(ctx, cfg.UploadToken, testRunner.ResultFilePath(), format, cfg.TestRunner, testRunner.LocationPrefix(), cfg.UploadTags); err != nil {
+	if err := apiClient.UploadTestResults(ctx, cfg.UploadToken, path, format, cfg.TestRunner, testRunner.LocationPrefix(), cfg.UploadTags); err != nil {
 		fmt.Printf("Buildkite Test Engine Client: Failed to upload test results to Test Engine: %v\n", err)
 	}
+}
+
+// omitUnretriedTests writes a copy of a Jest or Vitest retry report with only
+// the retried tests, leaving the runner's report as it ran, and returns its path.
+func omitUnretriedTests(path string, retried []plan.TestCase) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	filtered, err := runner.OmitUnretriedJestTests(data, retried)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp("", "bktest-retry-*.json")
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	if _, err := file.Write(filtered); err != nil {
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
 }
 
 func sendMetadata(ctx context.Context, apiClient *api.Client, cfg *config.Config, timeline []api.Timeline, statistics runner.RunStatistics) {
@@ -550,7 +584,11 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 			runErr = err
 		}
 
-		uploadResults(ctx, apiClient, cfg, testRunner)
+		var retried []plan.TestCase
+		if attemptCount > 0 {
+			retried = *testsCases
+		}
+		uploadResults(ctx, apiClient, cfg, testRunner, retried)
 
 		if attemptCount == 0 {
 			*timeline = append(*timeline, api.Timeline{
