@@ -263,7 +263,12 @@ func parseJestBatchReport(data []byte) (ParsedReport, error) {
 func OmitUnretriedJestTests(data []byte, retried []plan.TestCase) ([]byte, error) {
 	keep := make(map[string]bool, len(retried))
 	for _, testCase := range retried {
-		keep[strings.TrimSpace(testCase.Scope+" "+testCase.Name)] = true
+		// Build full names like the retry command does, without trimming names.
+		fullName := testCase.Name
+		if testCase.Scope != "" {
+			fullName = testCase.Scope + " " + testCase.Name
+		}
+		keep[fullName] = true
 	}
 
 	var report map[string]json.RawMessage

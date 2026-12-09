@@ -698,7 +698,8 @@ func TestOmitUnretriedJestTests(t *testing.T) {
 	report := `{"numTotalTests":5,"testResults":[
 		{"name":"/app/math.test.js","status":"failed","assertionResults":[
 			{"ancestorTitles":["math"],"title":"adds","status":"pending"},
-			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}}
+			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}},
+			{"ancestorTitles":["math"],"title":"flaky ","status":"passed"}
 		]},
 		{"name":"/app/other.test.js","status":"passed","assertionResults":[
 			{"ancestorTitles":[],"title":"math divides","status":"passed"},
@@ -709,7 +710,8 @@ func TestOmitUnretriedJestTests(t *testing.T) {
 	]}`
 	// Retries filter by full name, so tests in other files with the same full
 	// name ran again too, even with a different scope.
-	retried := []plan.TestCase{{Scope: "math", Name: "divides", Path: "math.test.js"}}
+	// Names keep their whitespace, as in the retry command.
+	retried := []plan.TestCase{{Scope: "math", Name: "divides", Path: "math.test.js"}, {Scope: "math", Name: "flaky ", Path: "math.test.js"}}
 
 	got, err := OmitUnretriedJestTests([]byte(report), retried)
 	if err != nil {
@@ -718,7 +720,8 @@ func TestOmitUnretriedJestTests(t *testing.T) {
 
 	want := `{"numTotalTests":5,"testResults":[
 		{"name":"/app/math.test.js","status":"failed","assertionResults":[
-			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}}
+			{"ancestorTitles":["math"],"title":"divides","status":"failed","location":{"line":3,"column":3}},
+			{"ancestorTitles":["math"],"title":"flaky ","status":"passed"}
 		]},
 		{"name":"/app/other.test.js","status":"passed","assertionResults":[
 			{"ancestorTitles":[],"title":"math divides","status":"passed"},
