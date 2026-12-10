@@ -15,6 +15,10 @@ Both ways lease from a pool that `bktec pool plan` created, and share the same
 authentication, local and pool retries, muting, lease prefetching and fallback
 when Test Scheduler is unavailable.
 
+For complete Buildkite pipelines, see the
+[Test Scheduler pool examples](https://github.com/buildkite/bktest-examples#choose-an-example)
+for each supported runner.
+
 > [!NOTE]
 > `bktec pool run` replaces `bktec pool exec` and `bktec pool consume`, which
 > still work but are deprecated. Replace `pool exec -- <runner>` with

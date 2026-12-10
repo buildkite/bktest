@@ -106,6 +106,8 @@ To run RSpec tests from a Test Scheduler pool, use [`bktec pool run`](./pool-run
 
 Create the pool first with [`bktec pool plan`](./pool-run.md#create-the-pool-with-bktec-pool-plan), and pass its ID to `pool run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
 
+For a complete pipeline, see the [RSpec pool example](https://github.com/buildkite/bktest-examples/tree/main/rspec-collector#test-scheduler-pool).
+
 ```sh
 bktec pool run --suite-slug my-suite --test-runner rspec --local-retry-count 1 -- bundle exec buildkite-rspec
 ```

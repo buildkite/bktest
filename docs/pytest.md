@@ -107,6 +107,8 @@ To run pytest tests from a Test Scheduler pool, use [`bktec pool run`](./pool-ru
 
 Create the pool first with [`bktec pool plan`](./pool-run.md#create-the-pool-with-bktec-pool-plan), and pass its ID to `pool run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
 
+For a complete pipeline, see the [pytest pool example](https://github.com/buildkite/bktest-examples/tree/main/pytest#test-scheduler-pool), or the [test collector versions](https://github.com/buildkite/bktest-examples/tree/main/pytest-collector#test-scheduler-pools), which include one with `buildkite-pytest`.
+
 Without a command after `--`, `bktec pool run` uses the test command configured above, and runs pytest once for each lease.
 
 ```sh

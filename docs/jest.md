@@ -113,6 +113,8 @@ To run Jest tests from a Test Scheduler pool, use [`bktec pool run`](./pool-run.
 
 Create the pool first with [`bktec pool plan`](./pool-run.md#create-the-pool-with-bktec-pool-plan), and pass its ID to `pool run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
 
+For a complete pipeline, see the [Jest pool example](https://github.com/buildkite/bktest-examples/tree/main/jest#test-scheduler-pool), or the [test collector version](https://github.com/buildkite/bktest-examples/tree/main/jest-collector#test-scheduler-pool).
+
 ```sh
 export BUILDKITE_TEST_ENGINE_TEST_RUNNER=jest
 export BUILDKITE_TEST_ENGINE_RESULT_PATH=tmp/jest-result.json

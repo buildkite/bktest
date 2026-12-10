@@ -111,6 +111,8 @@ To run Playwright tests from a Test Scheduler pool, use [`bktec pool run`](./poo
 
 Create the pool first with [`bktec pool plan`](./pool-run.md#create-the-pool-with-bktec-pool-plan), and pass its ID to `pool run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
 
+For a complete pipeline, see the [Playwright pool example](https://github.com/buildkite/bktest-examples/tree/main/playwright#test-scheduler-pool), or the [test collector version](https://github.com/buildkite/bktest-examples/tree/main/playwright-collector#test-scheduler-pool).
+
 ```sh
 export BUILDKITE_TEST_ENGINE_TEST_RUNNER=playwright
 export BUILDKITE_TEST_ENGINE_RESULT_PATH=tmp/test-results.json
