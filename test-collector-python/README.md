@@ -99,7 +99,7 @@ pytest --tag-filters "color:blue"
 ## 🔁 Running batches with `bktec pool exec`
 
 The package includes `buildkite-pytest`, a persistent runner for
-[`bktec pool exec`](https://github.com/buildkite/test-engine-client). It
+[`bktec pool exec`](https://github.com/buildkite/bktest). It
 starts pytest once and runs every batch bktec assigns in the same pytest
 process. Each test file is imported and collected the first time a batch needs
 it, and session-scoped fixtures are set up once per job. Module- and
