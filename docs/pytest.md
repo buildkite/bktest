@@ -143,3 +143,13 @@ bktec pool run --suite-slug my-suite --test-runner pytest --local-retry-count 1 
 `BUILDKITE_TEST_ENGINE_TEST_CMD` and `BUILDKITE_TEST_ENGINE_RETRY_CMD` don't apply, and bktec doesn't upload results; `buildkite-test-collector` uploads them from the pytest process. `buildkite-pytest` reports tests in the collector's JSON format, so `pool run` rejects test commands with `--junit-xml`. Run `bktec pool plan` where `buildkite-test-collector` is installed and without `--junit-xml` in the test command too, so it plans tests the same way. As when running pytest for each lease, run bktec from pytest's rootdir, and don't use pytest options that stop at a failure.
 
 `buildkite-pytest` keeps running a lease's other files when one fails to collect, so only that file's attempt errors.
+
+#### Use several CPUs in one job
+
+`buildkite-pytest` rejects pytest-xdist's `-n`, `--dist` and `--tx`, because bktec already chooses which tests run. To use several CPUs, pass [`--runner-count`](./pool-run.md#run-several-persistent-runners-per-job) to start one `buildkite-pytest` per CPU, each leasing its own tests:
+
+```sh
+bktec pool run --suite-slug my-suite --test-runner pytest --runner-count 4 -- buildkite-pytest
+```
+
+Each runner sets `PYTEST_XDIST_WORKER` to `gw0`, `gw1` and so on, and `PYTEST_XDIST_WORKER_COUNT` to the runner count, so fixtures that separate workers by those variables keep working. `buildkite-pytest` also provides xdist's `worker_id` fixture, and pytest-django gives each runner its own test database.

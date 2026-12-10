@@ -46,9 +46,11 @@ INCOMPATIBLE_OPTIONS = {
     "collectonly": "--collect-only",
     "jsonpath": "--json",
     "tag_filters": "--tag-filters",
-    "numprocesses": "-n (pytest-xdist)",
     "reruns": "--reruns (pytest-rerunfailures)",
 }
+
+# pytest-xdist's names for a worker, which bktest sets for each of a job's runners.
+WORKER_ENV = "PYTEST_XDIST_WORKER"
 
 JsonDict = Dict[str, Any]
 Selector = Tuple[Path, List[str]]
@@ -162,6 +164,33 @@ def _matches(selector: Selector, path: Path, names: List[str]) -> bool:
     return names[:len(scope)] == scope and name in (candidate, candidate.split("[", 1)[0])
 
 
+class _RunnerWorker:  # pylint: disable=too-few-public-methods
+    """pytest plugin that names this runner like a pytest-xdist worker
+
+    pytest-xdist's worker_id fixture and pytest-django's per-worker test
+    database suffix read pytest-xdist's own worker config, which a runner
+    doesn't have. Registered after them, these fixtures take their place.
+    """
+
+    def __init__(self, worker: str):
+        self.worker = worker
+
+    @pytest.fixture(scope="session")
+    def worker_id(self) -> str:
+        """Return this runner's worker name, such as gw0"""
+        return self.worker
+
+    @pytest.fixture(scope="session")
+    def django_db_modify_db_settings_xdist_suffix(self) -> None:
+        """Suffix pytest-django's test databases with this runner's worker name"""
+        # Only runs when pytest-django requests it, so it's installed then.
+        # pylint: disable=import-outside-toplevel,import-error
+        from pytest_django.fixtures import _set_suffix_to_test_databases
+        from pytest_django.lazy_django import skip_if_no_django
+        skip_if_no_django()
+        _set_suffix_to_test_databases(suffix=self.worker)
+
+
 class PytestRunner:
     """pytest plugin that runs batches from bktec in one pytest session"""
 
@@ -201,6 +230,17 @@ class PytestRunner:
             raise pytest.UsageError(
                 "incompatible options for the persistent runner, as bktec supplies "
                 f"and retries tests: {', '.join(invalid)}")
+        # pytest-xdist distributes tests whenever --dist and --tx are set, which
+        # -n sets for it, and its workers never receive the runner's batches.
+        if getattr(config.option, "dist", "no") != "no" and getattr(config.option, "tx", None):
+            raise pytest.UsageError(
+                "the persistent runner can't distribute tests with pytest-xdist "
+                "(-n, --dist or --tx); run several runners with "
+                "bktest pool run --runner-count instead")
+
+        worker = os.environ.get(WORKER_ENV)
+        if worker and not hasattr(config, "workerinput"):
+            config.pluginmanager.register(_RunnerWorker(worker), "buildkite-runner-worker")
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_collection(self, session: pytest.Session) -> bool:  # pylint: disable=unused-argument

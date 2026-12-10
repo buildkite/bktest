@@ -179,6 +179,28 @@ func TestPoolOIDCClaims(t *testing.T) {
 	require.Equal(t, want, ordinary, "existing plan/run OIDC contract must not change")
 }
 
+func TestPoolRunnerCountRequiresPytest(t *testing.T) {
+	for _, tc := range []struct {
+		runner string
+		count  int
+		err    string
+	}{
+		{"pytest", 4, ""},
+		{"rspec", 1, ""},
+		{"rspec", 2, "more than one runner requires pytest"},
+		{"pytest", 0, "must be at least 1"},
+	} {
+		c := New()
+		c.PoolID, c.OrganizationSlug, c.SuiteSlug, c.TestRunner = "pool-1", "acme", "suite", tc.runner
+		c.AccessToken, c.OIDC, c.RunnerCount = "header.payload.signature", false, tc.count
+		if err := c.ValidateForPoolExec(); tc.err == "" {
+			require.NoError(t, err, tc)
+		} else {
+			require.ErrorContains(t, err, tc.err, tc)
+		}
+	}
+}
+
 func TestPoolRejectsDisabledOIDCWithAPIToken(t *testing.T) {
 	c := New()
 	c.AccessToken = "ordinary-api-token"

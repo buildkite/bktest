@@ -104,6 +104,27 @@ Test result uploads are the runner's responsibility. Configure them through the
 runner's test collector, described in its guide; bktec does not perform the
 normal bktec result upload.
 
+### Run several persistent runners per job
+
+With pytest, `--runner-count N` starts `N` persistent runners in one job, such
+as one per CPU. Each runner leases, runs and completes its own tests, so a
+runner that finishes early takes the next lease instead of waiting for the
+others. bktec renews the job's leases together, so more runners don't add
+heartbeat requests, but each runner acquires and completes its own leases.
+
+```shell
+bktec pool run \
+  --pool-id "$BUILDKITE_TEST_ENGINE_POOL_ID" \
+  --suite-slug my-suite \
+  --test-runner pytest \
+  --runner-count 4 \
+  -- buildkite-pytest
+```
+
+bktec prefixes each runner's output with its name, such as `[gw1]`. If a
+runner crashes, the others keep going, its lease errors, and the job fails at
+the end. Retrying a failed job with more than one runner isn't tested yet.
+
 ## Run a new test command for each lease
 
 Configure your test runner like you would for `bktec run`, then run
@@ -208,6 +229,7 @@ to finish before they lease.
 | `--pool-id` | required | The ID of the pool created by `bktec pool plan`. |
 | `--pool-fallback` | `false` | Run this job's share of a local split instead of leasing. `pool plan` sets `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true` when it falls back. |
 | `--local-retry-count` | `0` | Retry failed, unmuted tests locally before reporting the Scheduler attempt. |
+| `--runner-count` | `1` | pytest persistent runner only: start this many runners in the job, each leasing its own tests; see [Run several persistent runners per job](#run-several-persistent-runners-per-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 | `--runner-startup-timeout` | `1m` | Persistent runner only: wait for the runner to become ready. |
 | `--runner-batch-timeout` | `10m` | Persistent runner only: allow a batch to run and submit its report. |
 | `--runner-max-result-mib` | `128` | Persistent runner only: the largest batch report the runner may submit, in MiB. A larger report errors the run with its batch ID and size. bktest holds about three to four times the report's size in memory while reading it. Also `BUILDKITE_TEST_ENGINE_RUNNER_MAX_RESULT_MIB`. |

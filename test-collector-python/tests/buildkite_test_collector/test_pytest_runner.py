@@ -417,3 +417,28 @@ def test_rejects_options_that_select_or_stop_tests(harness, args):
     assert process.returncode == pytest.ExitCode.USAGE_ERROR, output
     assert "incompatible options for the persistent runner" in output
     assert host.requests == []
+
+
+@pytest.mark.parametrize("args", [["-n", "2"], ["--dist", "load", "--tx", "2*popen"]])
+def test_rejects_distributing_tests_with_xdist(harness, args):
+    start, _, _, _ = harness
+    host, process = start([], *args)
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == pytest.ExitCode.USAGE_ERROR, output
+    assert "bktest pool run --runner-count" in output
+    assert host.requests == []
+
+
+def test_names_the_runner_like_an_xdist_worker(harness):
+    start, project, _, _ = harness
+    (project / "test_worker.py").write_text(
+        "def test_worker_id(worker_id):\n    assert worker_id == 'gw3'\n")
+    host, process = start([
+        batch("b_1", {"format": "file", "path": "test_worker.py"}),
+        {"type": "done", "reason": "plan_completed"},
+    ], PYTEST_XDIST_WORKER="gw3")
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == 0, output
+    assert results(host) == {"b_1": {"test_worker.py::test_worker_id": "passed"}}

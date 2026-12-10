@@ -115,8 +115,11 @@ BUILDKITE_TEST_ENGINE_TEST_RUNNER=pytest bktec pool exec -- buildkite-pytest [py
 
 bktec chooses which tests run and retries failures, so `buildkite-pytest`
 rejects test arguments and options that select, retry or stop tests, such as
-`-k`, `-m`, `-x`, `--maxfail`, `--lf`, `--sw`, `-n` (pytest-xdist),
-`--reruns` (pytest-rerunfailures), `--json` and `--tag-filters`. Run it from
+`-k`, `-m`, `-x`, `--maxfail`, `--lf`, `--sw`, `--reruns`
+(pytest-rerunfailures), `--json` and `--tag-filters`. It also rejects
+pytest-xdist's `-n`, `--dist` and `--tx`; to use several CPUs, run
+`bktest pool run --runner-count N`, which starts one `buildkite-pytest` per
+runner. Run it from
 pytest's rootdir. Each batch's test executions are uploaded to Test Engine
 using `BUILDKITE_ANALYTICS_TOKEN`.
 
