@@ -146,10 +146,14 @@ bktec pool run --suite-slug my-suite --test-runner pytest --local-retry-count 1 
 
 #### Use several CPUs in one job
 
-`buildkite-pytest` rejects pytest-xdist's `-n`, `--dist` and `--tx`, because bktec already chooses which tests run. To use several CPUs, pass [`--runner-count`](./pool-run.md#run-several-persistent-runners-per-job) to start one `buildkite-pytest` per CPU, each leasing its own tests:
+`buildkite-pytest` rejects pytest-xdist's `-n`, `--dist` and `--tx`, because bktec already chooses which tests run. To use several CPUs, pass `--runner-count N` to start `N` `buildkite-pytest` processes in the job, such as one per CPU:
 
 ```sh
 bktec pool run --suite-slug my-suite --test-runner pytest --runner-count 4 -- buildkite-pytest
 ```
 
+Each runner leases, runs and completes its own tests, so a runner that finishes early takes the next lease instead of waiting for the others. bktec renews the job's leases together, so more runners don't add heartbeat requests, but each runner acquires and completes its own leases.
+
 Each runner sets `PYTEST_XDIST_WORKER` to `gw0`, `gw1` and so on, and `PYTEST_XDIST_WORKER_COUNT` to the runner count, so fixtures that separate workers by those variables keep working. `buildkite-pytest` also provides xdist's `worker_id` fixture, and pytest-django gives each runner its own test database.
+
+bktec prefixes each runner's output, such as `[runner 1]`. If a runner crashes, the others keep going, its lease errors, and the job fails at the end. Retrying a failed job with more than one runner isn't tested yet.

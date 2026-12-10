@@ -293,3 +293,13 @@ def record(name):
 		}
 	}
 }
+
+// Only runners that can name each of their processes run more than one.
+func TestPoolExecRejectsRunnerCountForRspec(t *testing.T) {
+	cfg := config.New()
+	cfg.TestRunner, cfg.RunnerCount = "rspec", 2
+	err := PoolExec(context.Background(), &cfg, "", []string{"buildkite-rspec"}, 0, runnerexec.Options{})
+	if err == nil || !strings.Contains(err.Error(), "--runner-count above 1 isn't supported for rspec") {
+		t.Fatalf("err=%v, want --runner-count rejected for rspec", err)
+	}
+}

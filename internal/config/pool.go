@@ -130,8 +130,6 @@ func (c *Config) ValidateForPoolExec() error {
 	c.PersistentRunner = true
 	if c.RunnerCount < 1 {
 		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "must be at least 1")
-	} else if c.RunnerCount > 1 && c.TestRunner != "pytest" {
-		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "more than one runner requires pytest")
 	}
 	// buildkite-pytest reports buildkite-test-collector's JSON, so pytest
 	// tests are planned with its scopes. A command with --junit-xml asks for

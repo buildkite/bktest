@@ -25,6 +25,13 @@ func (p Pytest) Name() string {
 	return "pytest"
 }
 
+// RunnerProcessEnv names each buildkite-pytest like a pytest-xdist worker,
+// so per-worker isolation (test databases, ports) that reads these variables
+// keeps working.
+func (p Pytest) RunnerProcessEnv(index, count int) []string {
+	return []string{fmt.Sprintf("PYTEST_XDIST_WORKER=gw%d", index), fmt.Sprintf("PYTEST_XDIST_WORKER_COUNT=%d", count)}
+}
+
 func NewPytest(c RunnerConfig) Pytest {
 	// buildkite-pytest, pool exec's persistent runner, is part of
 	// buildkite-test-collector and reports its JSON, whether or not bktec's

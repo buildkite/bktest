@@ -32,6 +32,17 @@ func PoolExec(ctx context.Context, cfg *config.Config, files string, argv []stri
 	if len(argv) == 0 {
 		return errors.New("pool exec requires a runner executable")
 	}
+	var processes runner.MultiProcessRunner
+	if cfg.RunnerCount > 1 {
+		testRunner, err := runner.DetectRunner(cfg)
+		if err != nil {
+			return err
+		}
+		var ok bool
+		if processes, ok = testRunner.(runner.MultiProcessRunner); !ok {
+			return fmt.Errorf("--runner-count above 1 isn't supported for %s", cfg.TestRunner)
+		}
+	}
 	return poolWork(ctx, cfg, files, retries, func(ctx context.Context, source *poolSource) error {
 		// #nosec G204 G702 -- the runner executable and arguments are explicitly supplied by the CLI user after --.
 		cmd := exec.Command(argv[0], argv[1:]...)
@@ -42,17 +53,18 @@ func PoolExec(ctx context.Context, cfg *config.Config, files string, argv []stri
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if source.runnerCount > 1 {
-			// Name each runner like an xdist worker, so per-worker isolation
-			// (test databases, ports) that reads these variables keeps working.
-			cmd.Env = append(os.Environ(),
-				fmt.Sprintf("PYTEST_XDIST_WORKER=gw%d", source.runner),
-				fmt.Sprintf("PYTEST_XDIST_WORKER_COUNT=%d", source.runnerCount))
-			out := &prefixWriter{w: os.Stdout, prefix: fmt.Sprintf("[gw%d] ", source.runner)}
+			cmd.Env = append(os.Environ(), processes.RunnerProcessEnv(source.runner, source.runnerCount)...)
+			out := &prefixWriter{w: os.Stdout, prefix: runnerPrefix(source.runner)}
 			defer out.flush()
 			cmd.Stdout, cmd.Stderr = out, out
 		}
 		return runnerexec.Run(ctx, cmd, source, opts)
 	})
+}
+
+// runnerPrefix names runner i in its output and lease log lines.
+func runnerPrefix(i int) string {
+	return fmt.Sprintf("[runner %d] ", i)
 }
 
 // outputMu keeps lines from several runners whole on stdout.
@@ -551,7 +563,7 @@ func runPoolRunners(ctx context.Context, client poolScheduler, pool api.Pool, re
 		source.prefetchSlot = prefetchSlot
 		source.leaseLog = leases
 		if runners > 1 {
-			source.leaseLog = log.New(leases.Writer(), fmt.Sprintf("[gw%d] ", i), 0)
+			source.leaseLog = log.New(leases.Writer(), runnerPrefix(i), 0)
 		}
 		source.connected = make(chan struct{})
 		sources[i] = source
