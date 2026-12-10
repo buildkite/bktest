@@ -65,13 +65,13 @@ func main() {
 
 	printRow(
 		runners,
-		"[Selector-based test splitting](https://github.com/buildkite/test-engine-client/blob/main/README.md#selector-based-test-splitting)",
+		"[Selector-based test splitting](#selector-based-test-splitting)",
 		func(r runner.TestRunner) bool { return r.SupportedFeatures().SplitBySelector },
 	)
 
 	printRow(
 		runners,
-		"[Split slow files by individual test example](https://github.com/buildkite/test-engine-client/blob/main/docs/rspec.md#split-slow-files-by-individual-test-example)",
+		"[Split slow files by individual test example](./docs/rspec.md#split-slow-files-by-individual-test-example)",
 		func(r runner.TestRunner) bool { return r.SupportedFeatures().SplitByExample },
 	)
 

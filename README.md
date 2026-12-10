@@ -62,7 +62,7 @@ ingested.** Test-result spans count as normal test executions.
 | Rust / [libtest / cargo test](test-collector-rust/README.md) | Yes | Not supported | Not supported | Not supported | No collector API |
 
 For test splitting, automatic retries, muting and skipping, see
-[bktec's runner support table](https://github.com/buildkite/test-engine-client#supported-runners-and-features).
+[bktest's runner feature table](#cli-runner-features).
 Those are execution features, separate from collector support here.
 
 When changing runner support or submission behavior, update this table and
@@ -245,8 +245,8 @@ Splitting quality depends on the timing data available for the suite. First runs
 
 | Feature | RSpec | Jest | Vitest | Playwright | Cypress | pytest | gotest | Cucumber | Custom test runner |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [Selector-based test splitting](https://github.com/buildkite/test-engine-client/blob/main/README.md#selector-based-test-splitting) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Split slow files by individual test example](https://github.com/buildkite/test-engine-client/blob/main/docs/rspec.md#split-slow-files-by-individual-test-example) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ | ❌ |
+| [Selector-based test splitting](#selector-based-test-splitting) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Split slow files by individual test example](./docs/rspec.md#split-slow-files-by-individual-test-example) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ | ❌ |
 | Filter test files | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Filter tests by tag | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
 | Automatically retry failed test | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
