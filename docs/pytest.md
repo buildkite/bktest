@@ -107,6 +107,8 @@ To run pytest tests from a Test Scheduler pool, use [`bktec pool run`](./pool-ru
 
 Create the pool first with [`bktec pool plan`](./pool-run.md#create-the-pool-with-bktec-pool-plan), and pass its ID to `pool run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
 
+For a complete pipeline, see the [pytest pool example](https://github.com/buildkite/bktest-examples/tree/main/pytest#test-scheduler-pool), or the [test collector versions](https://github.com/buildkite/bktest-examples/tree/main/pytest-collector#test-scheduler-pools), which include one with `buildkite-pytest`.
+
 Without a command after `--`, `bktec pool run` uses the test command configured above, and runs pytest once for each lease.
 
 ```sh
@@ -117,7 +119,7 @@ bktec pool run --suite-slug my-suite --local-retry-count 1
 
 For each lease, bktec runs the test command with the lease's test files, or the node IDs of its tests. Like with `bktec run`, the command must include `--json=` or `--junit-xml`, and the result path defaults to a temporary file.
 
-Each command starts a new pytest session, so every lease pays pytest's startup cost, such as collecting tests and running `conftest.py` and session-scoped fixtures. For suites with expensive setup, we recommend [running every lease in one pytest process](#run-tests-in-one-pytest-process-with-bktec-pool-run) once it's available.
+Each command starts a new pytest session, so every lease pays pytest's startup cost, such as collecting tests and running `conftest.py` and session-scoped fixtures. For suites with expensive setup, we recommend [running every lease in one pytest process](#run-tests-in-one-pytest-process-with-bktec-pool-run).
 
 With `--local-retry-count`, bktec reruns a lease's failed tests by node ID with the retry command, which defaults to the test command.
 
@@ -131,8 +133,7 @@ A lease's tests are reported as passed or failed from the pytest report. All of 
 
 ### Run tests in one pytest process with `bktec pool run`
 
-> [!NOTE]
-> Running pytest in one process requires the `buildkite-pytest` persistent runner, which will ship in a future `buildkite-test-collector` release. It isn't available yet.
+Running pytest in one process requires the `buildkite-pytest` persistent runner from `buildkite-test-collector` 1.10.0 or later. On pytest 9.1 or later, use 1.10.1 or later.
 
 With `buildkite-pytest` after `--`, [`bktec pool run`](./pool-run.md#run-tests-in-one-persistent-runner) starts pytest once through `buildkite-pytest` and runs each of the worker's leases in that process, so the worker pays pytest's startup cost once instead of for each lease. Pass any pytest options after `buildkite-pytest`:
 
