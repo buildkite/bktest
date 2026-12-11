@@ -113,6 +113,14 @@ type LeaseHeartbeat struct {
 }
 
 func (c *Client) HeartbeatLease(ctx context.Context, poolID, leaseID string) (LeaseHeartbeat, error) {
+	heartbeats, err := c.HeartbeatLeases(ctx, poolID, []string{leaseID})
+	return heartbeats[leaseID], err
+}
+
+// HeartbeatLeases renews several of the job's leases in one request. The
+// Scheduler renews all of them or none: one lease it no longer holds fails
+// the request.
+func (c *Client) HeartbeatLeases(ctx context.Context, poolID string, leaseIDs []string) (map[string]LeaseHeartbeat, error) {
 	var result struct {
 		Pool struct {
 			ID    string `json:"id"`
@@ -123,20 +131,31 @@ func (c *Client) HeartbeatLease(ctx context.Context, poolID, leaseID string) (Le
 			ExpiresAt time.Time `json:"expires_at"`
 		} `json:"leases"`
 	}
-	err := c.leaseRequest(ctx, poolID, "/heartbeat", nil, map[string]any{"lease_ids": []string{leaseID}, "lease_ttl_seconds": 600}, &result, true)
+	err := c.leaseRequest(ctx, poolID, "/heartbeat", nil, map[string]any{"lease_ids": leaseIDs, "lease_ttl_seconds": 600}, &result, true)
 	if err != nil {
-		return LeaseHeartbeat{}, err
+		return nil, err
 	}
+	heartbeats := make(map[string]LeaseHeartbeat, len(leaseIDs))
 	if result.Pool.State == "consumed" {
 		if result.Pool.ID != poolID || result.Leases == nil || len(result.Leases) != 0 {
-			return LeaseHeartbeat{}, errors.New("invalid consumed heartbeat response")
+			return nil, errors.New("invalid consumed heartbeat response")
 		}
-		return LeaseHeartbeat{PoolConsumed: true}, nil
+		for _, id := range leaseIDs {
+			heartbeats[id] = LeaseHeartbeat{PoolConsumed: true}
+		}
+		return heartbeats, nil
 	}
-	if len(result.Leases) != 1 || result.Leases[0].ID != leaseID || !result.Leases[0].ExpiresAt.After(time.Now()) {
-		return LeaseHeartbeat{}, errors.New("invalid heartbeat response")
+	if len(result.Leases) != len(leaseIDs) {
+		return nil, errors.New("invalid heartbeat response")
 	}
-	return LeaseHeartbeat{ExpiresAt: result.Leases[0].ExpiresAt}, nil
+	for i, id := range leaseIDs {
+		lease := result.Leases[i]
+		if lease.ID != id || !lease.ExpiresAt.After(time.Now()) {
+			return nil, errors.New("invalid heartbeat response")
+		}
+		heartbeats[id] = LeaseHeartbeat{ExpiresAt: lease.ExpiresAt}
+	}
+	return heartbeats, nil
 }
 
 func (c *Client) CompleteLease(ctx context.Context, poolID, leaseID string, results []AttemptResult) error {

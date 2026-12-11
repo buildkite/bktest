@@ -179,6 +179,24 @@ func TestPoolOIDCClaims(t *testing.T) {
 	require.Equal(t, want, ordinary, "existing plan/run OIDC contract must not change")
 }
 
+func TestPoolRunnerCountIsAtLeastOne(t *testing.T) {
+	for count, want := range map[int]string{4: "", 1: "", 0: "must be at least 1"} {
+		c := New()
+		c.PoolID, c.OrganizationSlug, c.SuiteSlug, c.TestRunner = "pool-1", "acme", "suite", "pytest"
+		c.AccessToken, c.OIDC, c.RunnerCount = "header.payload.signature", false, count
+		if err := c.ValidateForPoolExec(); want == "" {
+			require.NoError(t, err, count)
+		} else {
+			require.ErrorContains(t, err, want, count)
+		}
+	}
+	// Runners that run a test command per lease would share its result file.
+	c := New()
+	c.PoolID, c.OrganizationSlug, c.SuiteSlug, c.TestRunner = "pool-1", "acme", "suite", "pytest"
+	c.AccessToken, c.OIDC, c.RunnerCount = "header.payload.signature", false, 2
+	require.ErrorContains(t, c.ValidateForPoolConsume(), "--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT requires a persistent runner after --")
+}
+
 func TestPoolRejectsDisabledOIDCWithAPIToken(t *testing.T) {
 	c := New()
 	c.AccessToken = "ordinary-api-token"
