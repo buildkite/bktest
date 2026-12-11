@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require axios 1.20.0 or later. To also get follow-redirects 1.16.2 or later, update axios to 1.22.0 or later in your lockfile.
+
 ## 1.16.2
 
 - Jest and Vitest 3+: stop uploading the tests `--testNamePattern` filtered out, which were recorded as skipped although they didn't run. This fixes extra skipped executions when bktest retries failed tests.
