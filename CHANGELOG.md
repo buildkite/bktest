@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Report whether `bktest` is working, done, or failed to [terminals that support program status](./README.md#terminal-status), with a short summary of failures. Set `BUILDKITE_PROGRAM_STATUS=false` to turn it off.
 
 ## 3.8.1 - 2026-12-09
 - Fix Jest and Vitest local retries recording an extra skipped execution for every test that didn't run again, when bktest uploads results.
