@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Require axios 1.20.0 or later, which also updates follow-redirects to 1.16.2 or later.
+- Require axios 1.20.0 or later. To also get follow-redirects 1.16.2 or later, update axios to 1.22.0 or later in your lockfile.
 
 ## 1.16.2
 
