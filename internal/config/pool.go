@@ -150,6 +150,9 @@ func (c *Config) ValidateForPoolConsume() error {
 	if c.TestRunner != "jest" && c.TestRunner != "playwright" && c.TestRunner != "pytest" {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "running the test command per lease requires jest, playwright or pytest; pass a persistent runner after -- for rspec")
 	}
+	if c.RunnerCount != 1 {
+		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "requires a persistent runner after --")
+	}
 	// Like bktec run, pytest writes its report to a temporary file by default.
 	if c.ResultPath == "" && c.TestRunner != "pytest" {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_RESULT_PATH", "must not be blank")

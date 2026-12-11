@@ -190,6 +190,11 @@ func TestPoolRunnerCountIsAtLeastOne(t *testing.T) {
 			require.ErrorContains(t, err, want, count)
 		}
 	}
+	// Runners that run a test command per lease would share its result file.
+	c := New()
+	c.PoolID, c.OrganizationSlug, c.SuiteSlug, c.TestRunner = "pool-1", "acme", "suite", "pytest"
+	c.AccessToken, c.OIDC, c.RunnerCount = "header.payload.signature", false, 2
+	require.ErrorContains(t, c.ValidateForPoolConsume(), "--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT requires a persistent runner after --")
 }
 
 func TestPoolRejectsDisabledOIDCWithAPIToken(t *testing.T) {

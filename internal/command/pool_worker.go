@@ -59,6 +59,13 @@ type poolSource struct {
 	// prefetchSlot limits a job with several runners to one early prefetched
 	// lease at a time. Nil leaves prefetching unlimited.
 	prefetchSlot chan struct{}
+	// stopJob stops the job's other runners. A Scheduler or accounting error
+	// calls it, but a stop caused by this source's runner doesn't, so the
+	// others keep running their leases. Nil stops only this source.
+	stopJob func()
+	// runnerExited is set once the runner process has returned, so stops
+	// that follow it don't stop the job.
+	runnerExited bool
 	// connected is closed once a runner can take batches. Leases wait for it,
 	// so a runner that never starts doesn't hold tests other workers could
 	// run. Nil doesn't wait.
@@ -163,10 +170,10 @@ func (s *poolSource) Undispatchable(_ runnerexec.Batch, err error) {
 	s.mu.Lock()
 	s.undispatchable = true
 	s.mu.Unlock()
-	s.stop(err)
+	s.halt(err)
 }
 func (s *poolSource) Accepted(_ runnerexec.Batch, result runnerexec.Result) { s.results <- result }
-func (s *poolSource) Unresolved(_ runnerexec.Batch, err error)              { s.stop(err) }
+func (s *poolSource) Unresolved(_ runnerexec.Batch, err error)              { s.halt(err) }
 func (s *poolSource) Connected() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -191,7 +198,21 @@ func (s *poolSource) Terminating() {
 	s.mu.Unlock()
 	s.cancel()
 }
+
+// stop stops this source for a Scheduler or accounting error, and the job's
+// other runners too unless this source's runner had already stopped it.
 func (s *poolSource) stop(err error) {
+	s.mu.Lock()
+	first := s.err == nil && !s.runnerExited
+	s.mu.Unlock()
+	s.halt(err)
+	if first && s.stopJob != nil {
+		s.stopJob()
+	}
+}
+
+// halt stops only this source, such as when its runner fails.
+func (s *poolSource) halt(err error) {
 	s.mu.Lock()
 	s.err = errors.Join(s.err, err)
 	s.pending = nil

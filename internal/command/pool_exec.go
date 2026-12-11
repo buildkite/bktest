@@ -135,6 +135,9 @@ type runnerScheduler struct {
 	// heartbeating serializes heartbeat requests, so a lease waiting on one
 	// reuses its renewal instead of sending another.
 	heartbeating sync.Mutex
+	// acquiring holds one token, serializing lease requests so runners waiting
+	// on one reuse its empty response instead of each sending another.
+	acquiring chan struct{}
 }
 
 type sharedHeartbeat struct {
@@ -143,12 +146,18 @@ type sharedHeartbeat struct {
 }
 
 func newRunnerScheduler(client poolScheduler) *runnerScheduler {
-	r := &runnerScheduler{poolScheduler: client, leases: map[string]sharedHeartbeat{}}
+	r := &runnerScheduler{poolScheduler: client, leases: map[string]sharedHeartbeat{}, acquiring: make(chan struct{}, 1)}
 	r.heartbeats, _ = client.(leaseHeartbeater)
 	return r
 }
 
 func (r *runnerScheduler) AcquireLease(ctx context.Context, poolID string) (api.LeaseResponse, error) {
+	select {
+	case r.acquiring <- struct{}{}:
+		defer func() { <-r.acquiring }()
+	case <-ctx.Done():
+		return api.LeaseResponse{}, ctx.Err()
+	}
 	r.mu.Lock()
 	if time.Now().Before(r.emptyUntil) {
 		var response api.LeaseResponse
@@ -542,8 +551,8 @@ func runPool(ctx context.Context, client poolScheduler, pool api.Pool, retries, 
 
 // runPoolRunners runs `runners` persistent runners, each with its own pool
 // source: its own socket, session, lease, heartbeat and prefetch. They share
-// the client, its token and empty lease responses. One runner failing stops
-// them all.
+// the client, its token and empty lease responses. A Scheduler or accounting
+// error stops them all; a runner crash stops only that runner.
 func runPoolRunners(ctx context.Context, client poolScheduler, pool api.Pool, retries, jobRetryCount, runners int, leases *log.Logger, run poolRunner, checkJob func(context.Context) (bool, error)) error {
 	fmt.Println("+++ Buildkite Test Engine Client: Running tests")
 	workCtx, cancel := context.WithCancel(ctx)
@@ -561,6 +570,7 @@ func runPoolRunners(ctx context.Context, client poolScheduler, pool api.Pool, re
 		source := newPoolSource(sourceCancel)
 		source.runner, source.runnerCount = i, runners
 		source.prefetchSlot = prefetchSlot
+		source.stopJob = cancel
 		source.leaseLog = leases
 		if runners > 1 {
 			source.leaseLog = log.New(leases.Writer(), runnerPrefix(i), 0)
@@ -574,14 +584,13 @@ func runPoolRunners(ctx context.Context, client poolScheduler, pool api.Pool, re
 			done := make(chan struct{})
 			go func() { defer close(done); source.work(sourceCtx, client, pool, retries) }()
 			runErrs[i] = run(sourceCtx, source)
-			sourceCancel()
-			<-done
 			// A crashed runner fails the job when every runner has stopped, but
 			// the others keep running their leases instead of erroring them.
-			// Scheduler and accounting errors stop every runner.
-			if runErrs[i] == nil && source.err != nil {
-				cancel()
-			}
+			source.mu.Lock()
+			source.runnerExited = true
+			source.mu.Unlock()
+			sourceCancel()
+			<-done
 		}()
 	}
 	wg.Wait()

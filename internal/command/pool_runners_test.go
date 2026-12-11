@@ -163,6 +163,22 @@ func TestRunnerSchedulerSharesEmptyLeaseResponses(t *testing.T) {
 				t.Fatalf("acquire = %+v, %v", response, err)
 			}
 		}
+		// Runners that poll while a slow request is in flight reuse its answer.
+		time.Sleep(sharedEmptyLeaseTTL)
+		slow := f.acquire
+		f.acquire = func(ctx context.Context) (api.LeaseResponse, error) {
+			time.Sleep(time.Second)
+			return slow(ctx)
+		}
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() {
+				if response, err := r.AcquireLease(ctx, "pool"); err != nil || response.Pool.State != "consuming" {
+					t.Errorf("acquire = %+v, %v", response, err)
+				}
+			})
+		}
+		wg.Wait()
 		time.Sleep(sharedEmptyLeaseTTL)
 		state = "consumed"
 		// A consumed pool is final, so each runner sees it rather than a reused answer.
@@ -172,16 +188,20 @@ func TestRunnerSchedulerSharesEmptyLeaseResponses(t *testing.T) {
 			}
 		}
 
-		want := []string{"acquire none", "acquire none", "acquire none"}
+		want := []string{"acquire none", "acquire none", "acquire none", "acquire none"}
 		if got := f.recorded(); !slices.Equal(got, want) {
 			t.Fatalf("calls = %q, want %q", got, want)
 		}
 	})
 }
 
-// Each runner leases on its own, so when one crashes, the job's other runners
-// keep running the pool and the job fails at the end.
-func TestPytestPoolRunnerCount(t *testing.T) {
+// pytestPool writes a pytest project with one test file per name and serves a
+// pool that leases one file at a time. A "crash" test exits its runner, and
+// completing the lease of failComplete fails. It returns how many leases were
+// taken, each lease's completions, which runner ran each test and the
+// runners' error.
+func pytestPool(t *testing.T, names []string, failComplete string) (int, map[string][]api.AttemptResult, map[string][]string, error) {
+	t.Helper()
 	if err := exec.Command("python", "-c", "import pytest, buildkite_test_collector.pytest_runner").Run(); err != nil {
 		t.Skip("pytest and buildkite-test-collector Python packages are not installed")
 	}
@@ -193,7 +213,6 @@ def record(name):
         f.write(f"{os.environ['PYTEST_XDIST_WORKER']}/{os.environ['PYTEST_XDIST_WORKER_COUNT']} {name}\n")
 `
 	files := map[string]string{"pytest.ini": "[pytest]\n", "tests/record.py": record}
-	names := []string{"a", "crash", "b", "c", "d"}
 	for _, name := range names {
 		body := fmt.Sprintf("from record import record\ndef test_it():\n    record(%q)\n", name)
 		if name == "crash" {
@@ -241,7 +260,13 @@ def record(name):
 				t.Errorf("completion=%+v err=%v", body, err)
 			}
 			attempt := body.Leases[0].Attempts[0]
+			if attempt.AttemptID == failComplete {
+				http.Error(w, `{}`, http.StatusUnprocessableEntity)
+				return
+			}
 			completed[attempt.AttemptID] = append(completed[attempt.AttemptID], attempt)
+			fmt.Fprint(w, `{}`)
+		case r.Method == http.MethodPost && r.URL.Path == base+"/leases/release":
 			fmt.Fprint(w, `{}`)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -256,6 +281,26 @@ def record(name):
 	cfg.RunnerCount = 2
 	err := PoolExec(context.Background(), &cfg, "", []string{"python", "-m", "buildkite_test_collector.pytest_runner", "-p", "no:cacheprovider"}, 0,
 		runnerexec.Options{StartupTimeout: 30 * time.Second, ShutdownTimeout: 10 * time.Second})
+
+	log, readErr := os.ReadFile(filepath.Join(dir, "workers.log"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	ran := map[string][]string{}
+	for line := range strings.Lines(strings.TrimSpace(string(log))) {
+		worker, name, _ := strings.Cut(strings.TrimSpace(line), " ")
+		ran[worker] = append(ran[worker], name)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return leased, completed, ran, err
+}
+
+// Each runner leases on its own, so when one crashes, the job's other runners
+// keep running the pool and the job fails at the end.
+func TestPytestPoolRunnerCount(t *testing.T) {
+	names := []string{"a", "crash", "b", "c", "d"}
+	_, completed, ran, err := pytestPool(t, names, "")
 
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 9 || !strings.Contains(err.Error(), "passed attempts: 4; failed attempts: 0; errored attempts: 1") {
@@ -275,15 +320,6 @@ def record(name):
 
 	// Each runner is named like an xdist worker, and the one that crashed ran
 	// nothing after its crash.
-	log, err := os.ReadFile(filepath.Join(dir, "workers.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ran := map[string][]string{}
-	for line := range strings.Lines(strings.TrimSpace(string(log))) {
-		worker, name, _ := strings.Cut(strings.TrimSpace(line), " ")
-		ran[worker] = append(ran[worker], name)
-	}
 	if len(ran) != 2 || ran["gw0/2"] == nil || ran["gw1/2"] == nil {
 		t.Fatalf("workers=%v, want gw0/2 and gw1/2", ran)
 	}
@@ -291,6 +327,19 @@ def record(name):
 		if slices.Contains(tests, "crash") && tests[len(tests)-1] != "crash" {
 			t.Errorf("runner ran %v after crashing", tests)
 		}
+	}
+}
+
+// A Scheduler error, such as a lease completion the Scheduler rejects, stops
+// every runner in the job instead of only the one whose lease it was.
+func TestPytestPoolRunnerCountStopsOnSchedulerError(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	leased, _, _, err := pytestPool(t, names, "a")
+	if err == nil || !strings.Contains(err.Error(), "Scheduler returned HTTP 422") {
+		t.Fatalf("err=%v, want the rejected completion", err)
+	}
+	if leased > 4 {
+		t.Errorf("leased %d of %d files, want the other runner to stop instead of running the pool", leased, len(names))
 	}
 }
 
