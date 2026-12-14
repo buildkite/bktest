@@ -44,7 +44,6 @@ test('records sandbox inputs separately for each Jest file, including cached and
       'data.json': '42',
       'library/package.json': '{"main":"entry.js"}',
       'library/entry.js': 'module.exports = 123',
-      '__snapshots__/inputs.test.js.snap': '// Jest Snapshot v1, https://goo.gl/fbAQLP\n\nexports[`inputs 1`] = `123`;\n',
       '../shared.txt': 'shared',
       'node_modules/@scope/pkg/index.js': 'module.exports = 42',
       'src/load.js': `module.exports = require('@scope/pkg')`,
@@ -94,7 +93,8 @@ test('records sandbox inputs separately for each Jest file, including cached and
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, body)
     }
-    run('0', 'worker.test.js')
+    // Jest 29 and 30 require different snapshot headers in CI.
+    run('0', '--updateSnapshot', '--testNamePattern=^inputs$', 'inputs.test.js')
     expect(fs.existsSync(output)).toBe(false)
     expect(run('1')).toContain('Jest dependency recorder')
     const results = records()
