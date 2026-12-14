@@ -119,6 +119,10 @@ func consumeBatches(ctx context.Context, source *poolSource, run func(ctx contex
 // the batch report. Failures without a usable report are errored results.
 func runPoolCommand(ctx context.Context, testRunner runner.TestRunner, batch runnerexec.Batch, retry bool) runnerexec.Result {
 	format := testRunner.ResultFormat()
+	if _, vitest := testRunner.(runner.Vitest); vitest {
+		// Uploads use jest-json, but Vitest must account for every leased file.
+		format = "vitest-json"
+	}
 	_, pytest := testRunner.(runner.Pytest)
 	if pytest {
 		// pytest's ResultFormat is for uploads, and is empty when

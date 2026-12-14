@@ -122,7 +122,7 @@ func poolConsume(ctx context.Context, cmd *cli.Command) error {
 	}
 	debug.SetDebug(cmd.Root().Bool("debug"))
 	debug.SetOutput(os.Stderr)
-	if err := cfg.ValidateForPoolConsume(); err != nil {
+	if err := cfg.ValidateForPoolConsume(cmd.Int("local-retry-count")); err != nil {
 		return fmt.Errorf("%s: invalid configuration: %w", diagnosticCommandName(cmd), err)
 	}
 	return command.PoolConsume(ctx, &cfg, cmd.String("files"), cmd.Int("local-retry-count"))

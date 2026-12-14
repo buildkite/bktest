@@ -91,6 +91,19 @@ func TestResolvePoolConcurrentWorkers(t *testing.T) {
 	}`, string(accepted))
 }
 
+func TestVitestPoolPlan(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("nested", 0755))
+	require.NoError(t, os.WriteFile("nested/one.test.js", nil, 0600))
+	require.NoError(t, os.WriteFile("two.test.js", nil, 0600))
+	cfg := config.New()
+	cfg.TestRunner = "vitest"
+	request, err := poolPlanRequest(t.Context(), &cfg, "", &api.Client{})
+	require.NoError(t, err)
+	require.Equal(t, "vitest", request.Plan.Runner)
+	require.Equal(t, []api.TestPlanParamsSelector{{Value: "nested/one.test.js"}, {Value: "two.test.js"}}, request.Plan.Tests.Selectors)
+}
+
 func TestResolvePoolPlanningOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name, lease string

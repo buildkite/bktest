@@ -153,6 +153,49 @@ test('renders twice', () => {})`,
 	}
 }
 
+func TestVitestPoolLease(t *testing.T) {
+	vitest, err := filepath.Abs(filepath.Join("..", "runner", "testdata", "node_modules", ".bin", "vitest"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	for name, source := range map[string]string{
+		"ok.test.js":         `test('same name', () => {})`,
+		"failed.test.js":     `test('same name', () => { throw Error('failed') })`,
+		"muted.test.js":      `describe('outer', () => describe('inner', () => test('fails', () => { throw Error('muted') })))`,
+		"skipped.test.js":    `test.skip('later', () => {})`,
+		"broken.test.js":     `throw Error('load error')`,
+		"unassigned.test.js": `throw Error('outside the lease')`,
+	} {
+		if err := os.WriteFile(name, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := runner.NewVitest(runner.RunnerConfig{
+		TestCommand: vitest + " run --globals {{testExamples}} --reporter=json --outputFile {{resultPath}}",
+		ResultPath:  "vitest.json",
+	})
+	var batch runnerexec.Batch
+	var attempts []api.LeaseAttempt
+	var owners []int
+	for i, id := range []string{"ok", "failed", "muted", "skipped", "broken", "missing"} {
+		selector := plan.TestCase{Format: plan.TestCaseFormatSelector, Value: id + ".test.js"}
+		batch.Tests = append(batch.Tests, selector)
+		attempts = append(attempts, api.LeaseAttempt{ID: id, Selector: selector})
+		owners = append(owners, i)
+	}
+	results := newPoolResults(attempts, []plan.TestCase{{Scope: "outer inner", Name: "fails"}})
+	results.absorb(batch.Tests, owners, false, runPoolCommand(t.Context(), v, batch, false))
+	want := []api.AttemptResult{
+		{AttemptID: "ok", Result: "passed"}, {AttemptID: "failed", Result: "failed"},
+		{AttemptID: "muted", Result: "passed"}, {AttemptID: "skipped", Result: "passed"},
+		{AttemptID: "broken", Result: "errored"}, {AttemptID: "missing", Result: "errored"},
+	}
+	if got := results.final(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("attempts=%v, want %v", got, want)
+	}
+}
+
 // TestPoolConsumePlaywright runs real Playwright commands with two projects
 // and a setup project against a fake Scheduler. Each leased file runs in both
 // projects, and its attempt accounts for both.
