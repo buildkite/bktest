@@ -25,8 +25,13 @@ func configureJestRecording(cmd *exec.Cmd) {
 		fmt.Fprintln(os.Stderr, "bktest: configure the Jest runtime explicitly for this command to record dependencies")
 		return
 	}
-	probe := exec.Command(args[0], append(slices.Clone(args[1:]), "--showConfig")...)
-	probe.Env = cmd.Env
+	// Use the same executable and lookup result as the test run.
+	probe := exec.Cmd{
+		Path: cmd.Path,
+		Err:  cmd.Err,
+		Args: append(slices.Clone(args), "--showConfig"),
+		Env:  cmd.Env,
+	}
 	// Config output may contain reporter credentials. Never log it.
 	output, err := probe.Output()
 	var config struct {
