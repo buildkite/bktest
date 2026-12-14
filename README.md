@@ -869,6 +869,10 @@ You can also find example configurations and usage instructions for each test ru
 
 To enable debug mode, set the `BUILDKITE_TEST_ENGINE_DEBUG_ENABLED` environment variable to `true`. This will print detailed output to assist in debugging bktec.
 
+### Terminal status
+
+In a terminal, `bktest` reports whether it's working, done, or failed with the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status), so terminals that support it can show it, such as in a tab. Each command reports its own record, such as `bktest/run`, and a failure includes a short summary, such as `3 failed, 120 passed`. Reports are off in CI and when stderr isn't a terminal. Set `BUILDKITE_PROGRAM_STATUS=false` to turn them off, or `true` to always send them.
+
 ### Possible exit statuses
 
 bktec may exit with a variety of exit statuses, outlined below:
