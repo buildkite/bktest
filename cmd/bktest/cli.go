@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/buildkite/bktest/v3/internal/config"
 	"github.com/urfave/cli/v3"
 )
 
@@ -826,7 +827,12 @@ var localRetryCountFlag = &cli.IntFlag{
 // omit the planning options, because only pool plan creates pools. Test
 // discovery options remain for the local fallback split.
 func poolWorkerCommandFlags() []cli.Flag {
-	flags := []cli.Flag{filesFlag, accessTokenFlag, poolIDFlag, poolFallbackFlag}
+	flags := []cli.Flag{filesFlag, accessTokenFlag, poolIDFlag, poolFallbackFlag,
+		&cli.IntFlag{
+			Name: "pool-lease-ttl-seconds", Value: config.DefaultPoolLeaseTTLSeconds, Usage: "Seconds before a lease expires without a heartbeat (1–600)",
+			Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_POOL_LEASE_TTL_SECONDS"), Destination: &cfg.PoolLeaseTTLSeconds,
+		},
+	}
 	flags = append(flags, buildEnvironmentFlags...)
 	// Only used to split tests locally when Test Scheduler is unavailable.
 	flags = append(flags, parallelismFlag)

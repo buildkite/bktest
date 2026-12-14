@@ -94,7 +94,7 @@ func (c *Client) AcquireRetryLease(ctx context.Context, poolID string) (LeaseRes
 func (c *Client) acquireLease(ctx context.Context, poolID, operation string) (LeaseResponse, error) {
 	var result LeaseResponse
 	key := uuid.NewV7().String()
-	err := c.leaseRequest(ctx, poolID, operation, &key, map[string]int{"lease_ttl_seconds": 600}, &result, true)
+	err := c.leaseRequest(ctx, poolID, operation, &key, map[string]int{"lease_ttl_seconds": c.leaseTTLSeconds}, &result, true)
 	if result.Lease != nil {
 		result.Lease.Retry = operation == "/retry"
 	}
@@ -131,7 +131,7 @@ func (c *Client) HeartbeatLeases(ctx context.Context, poolID string, leaseIDs []
 			ExpiresAt time.Time `json:"expires_at"`
 		} `json:"leases"`
 	}
-	err := c.leaseRequest(ctx, poolID, "/heartbeat", nil, map[string]any{"lease_ids": leaseIDs, "lease_ttl_seconds": 600}, &result, true)
+	err := c.leaseRequest(ctx, poolID, "/heartbeat", nil, map[string]any{"lease_ids": leaseIDs, "lease_ttl_seconds": c.leaseTTLSeconds}, &result, true)
 	if err != nil {
 		return nil, err
 	}

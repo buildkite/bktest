@@ -208,6 +208,7 @@ to finish before they lease.
 | Option | Default | Description |
 | --- | --- | --- |
 | `--pool-id` | required | The ID of the pool created by `bktec pool plan`. |
+| `--pool-lease-ttl-seconds` | `180` | Seconds a lease stays active without a successful heartbeat (1–600). See [Choose a lease lifetime](#choose-a-lease-lifetime). |
 | `--pool-fallback` | `false` | Run this job's share of a local split instead of leasing. `pool plan` sets `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true` when it falls back. |
 | `--local-retry-count` | `0` | Retry failed, unmuted tests locally before reporting the Scheduler attempt. |
 | `--runner-count` | `1` | pytest persistent runner only: start this many runners in the job, each leasing its own tests; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
@@ -232,6 +233,29 @@ bktec pool plan --pool-lease-cost duration_p90_ms=120000 --suite-slug my-suite -
 The deprecated `--pool-lease-duration-ms <ms>` (env:
 `BUILDKITE_TEST_ENGINE_POOL_LEASE_DURATION_MS`) is the same as
 `--pool-lease-cost duration_p50_ms=<ms>`.
+
+## Choose a lease lifetime
+
+By default, a lease expires three minutes after a worker acquires it or last
+renews it. `bktest` sends heartbeats while tests run, so a slow test can run
+longer than three minutes. The TTL doesn't change the batch timeout or how
+much work fits in a lease.
+
+A shorter TTL lets another worker pick up tests sooner if an agent disappears.
+If a network outage or a paused worker prevents renewal, the scheduler can
+reject late results and another worker may run the same tests again.
+
+For workers that experience long interruptions, restore the previous ten-minute
+TTL by setting this on the **worker step**, not the planning step:
+
+```yaml
+env:
+  BUILDKITE_TEST_ENGINE_POOL_LEASE_TTL_SECONDS: "600"
+```
+
+Alternatively, add `--pool-lease-ttl-seconds 600` to `bktest pool run` before
+any `--` separator. The flag overrides the environment variable. Both accept
+whole seconds from 1 to 600. Values below 180 cause more frequent heartbeats.
 
 ## Authentication
 
