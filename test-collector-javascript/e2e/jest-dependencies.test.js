@@ -42,13 +42,19 @@ test('records sandbox inputs separately for each Jest file, including cached and
       '__mocks__/manual.js': 'module.exports = 7',
       'mapped.js': 'throw Error()',
       'data.json': '42',
+      'library/package.json': '{"main":"entry.js"}',
+      'library/entry.js': 'module.exports = 123',
+      '__snapshots__/inputs.test.js.snap': '// Jest Snapshot v1, https://goo.gl/fbAQLP\n\nexports[`inputs 1`] = `123`;\n',
       '../shared.txt': 'shared',
       'node_modules/@scope/pkg/index.js': 'module.exports = 42',
       'src/load.js': `module.exports = require('@scope/pkg')`,
       'inputs.test.js': `
         jest.mock('./manual')
         jest.mock('alias', () => 3)
-        test('inputs', async () => {
+        test('inputs', () => {
+          expect(require('./library')).toMatchSnapshot()
+        })
+        test('filesystem', async () => {
           expect(require('local/local')).toBe(2)
           expect(require('./manual')).toBe(7)
           expect(require('alias')).toBe(3)
@@ -95,19 +101,23 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(results).toHaveLength(5)
     for (const record of results) {
       expect(record).toMatchObject({
-        framework: 'jest', jest_version: version, partial: false,
+        test_runner: 'jest', jest_version: version, partial: false,
         files: expect.arrayContaining([record.test_file, full('setup.js'), full('factory.js'), full('second/shared/index.js')]),
         absent: expect.arrayContaining([full('first/shared.js'), full('second/shared.js')]),
       })
       expect(record).not.toHaveProperty('always_run')
+      expect(record).not.toHaveProperty('packages')
     }
     const byTest = name => results.find(record => record.test_file === full(`${name}.test.js`))
-    expect(byTest('child').incomplete_receipt_reason).toBe('child_process')
-    expect(byTest('worker').incomplete_receipt_reason).toBe('worker_threads')
-    expect(byTest('recursive').incomplete_receipt_reason).toBe('recursive_directory_read')
-    expect(byTest('error').incomplete_receipt_reason).toBe('recorder_error')
+    expect(byTest('child').incomplete_reason).toBe('child_process')
+    expect(byTest('worker').incomplete_reason).toBe('worker_thread')
+    expect(byTest('recursive').incomplete_reason).toBe('recursive_directory_read')
+    expect(byTest('error').incomplete_reason).toBe('recorder_error')
     const inputs = byTest('inputs')
-    expect(inputs).not.toHaveProperty('incomplete_receipt_reason')
+    expect(inputs.files).toEqual(expect.arrayContaining([
+      full('library/package.json'), full('library/entry.js'), full('__snapshots__/inputs.test.js.snap'),
+    ]))
+    expect(inputs.incomplete_reason).toBeNull()
     expect(inputs.files).toEqual(expect.arrayContaining(['manual.js', '__mocks__/manual.js', 'mapped.js', 'data.json', '../shared.txt'].map(full)))
     expect(inputs.files).not.toContain(full('generated'))
     expect(inputs.absent).toEqual(expect.arrayContaining([full('optional'), full('missing.js'), full('first/local.js')]))
@@ -117,10 +127,13 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(inputs.absent).toContain(path.join(repo, scratch + '-sibling'))
     if (version.startsWith('29.')) expect(inputs.absent).toContain(full('src/lib/@scope/pkg.js'))
     expect(inputs.dirs).toEqual([cwd])
-    expect(inputs.packages).toContain('@scope/pkg')
-    expect(byTest('worker').packages).not.toContain('@scope/pkg')
-    run('1', '--testNamePattern=worker', 'worker.test.js')
-    expect(records().filter(record => record.partial).map(record => record.test_file)).toEqual([full('worker.test.js')])
+    expect(inputs.files).not.toContain(full('node_modules/@scope/pkg/index.js'))
+
+    run('1', '--testNamePattern=filesystem', 'inputs.test.js')
+    const attempts = records().filter(record => record.test_file === inputs.test_file)
+    expect(attempts.map(record => record.partial).sort()).toEqual([false, true])
+    expect(attempts.find(record => record.partial).files).toContain(full('__snapshots__/inputs.test.js.snap'))
+
     fs.rmSync(output, { recursive: true })
     fs.writeFileSync(output, '')
     expect(run('1', 'worker.test.js')).toContain('Jest dependency recorder')

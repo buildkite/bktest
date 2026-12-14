@@ -90,13 +90,14 @@ function trackResolution(runtime, record) {
 
 // Jest doesn't expose failed probes. Reconstruct the paths that could win
 // before the current result, including a file taking precedence over an index.
-function candidates(directory, name, resolved, { rootDir, extensions, directories }, missing) {
+function candidates(directory, name, resolved, { rootDir, extensions, directories, read }, missing) {
   const probe = (base) => {
     for (const ext of ['', ...extensions]) {
       if (base + ext === resolved) return true
       missing(base + ext)
     }
-    missing(path.join(base, 'package.json'))
+    // A directory's main entry can change without changing the loaded file.
+    read(path.join(base, 'package.json'))
     for (const ext of extensions) {
       const file = path.join(base, `index${ext}`)
       if (file === resolved) return true
@@ -125,7 +126,7 @@ function candidates(directory, name, resolved, { rootDir, extensions, directorie
 module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   const { rootDir } = config
   let recorderMs = performance.now()
-  let incompleteReason
+  let incompleteReason = null
   const recordingError = error => {
     incompleteReason = 'recorder_error'
     warnOnce(error)
@@ -137,7 +138,6 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   const files = new Set()
   const absent = new Set()
   const dirs = new Set()
-  const packages = new Set()
   const generated = new Set()
   const generatedDirs = [output]
   const add = (absolute, target) => {
@@ -145,18 +145,8 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
     for (const dir of generatedDirs) {
       if (absolute === dir || absolute.startsWith(dir + path.sep)) return
     }
-    const parts = absolute.split(path.sep)
-    const modules = parts.lastIndexOf('node_modules')
-    if (modules === -1 || target === absent) {
-      target.add(absolute)
-    } else if (parts[modules + 1]) {
-      const [pkg, scoped] = parts.slice(modules + 1)
-      if (!pkg.startsWith('@')) {
-        packages.add(pkg)
-      } else if (scoped) {
-        packages.add(`${pkg}/${scoped}`)
-      }
-    }
+    if (target !== absent && absolute.split(path.sep).includes('node_modules')) return
+    target.add(absolute)
   }
   const observe =
     (fn) =>
@@ -221,7 +211,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
     }
   }
   const markWorker = observe(() => {
-    incompleteReason ??= 'worker_threads'
+    incompleteReason ??= 'worker_thread'
   })
   const copy = (source, destination) => {
     read(source)
@@ -309,6 +299,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   const directories = [...config.moduleDirectories, ...(config.modulePaths || [])]
   const search = {
     rootDir,
+    read,
     extensions: config.moduleFileExtensions.map(ext => `.${ext}`),
     // Jest 29 tries every module directory at each ancestor before moving up.
     directories: jestVersion.startsWith('29.')
@@ -348,12 +339,17 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   recorderMs = performance.now() - recorderMs
   return observe(() => {
     const start = performance.now()
+    // Jest reads snapshots outside the sandbox fs hooks, even on filtered runs.
+    const snapshot = runtime._environment.global[Symbol.for('$$jest-matchers-object')]?.state.snapshotState
+    const snapshotPath = snapshot?.snapshotPath ?? snapshot?._snapshotPath
+    if (snapshotPath) read(snapshotPath)
+    else incompleteReason ??= 'recorder_error'
     for (const file of sources) add(file, files)
     mkdirSync(output, { recursive: true })
     const filename = path.join(output, `${process.pid}-${randomUUID()}.json`)
     const record = {
       version: 1,
-      framework: 'jest',
+      test_runner: 'jest',
       jest_version: jestVersion,
       node_major: Number(process.versions.node.split('.')[0]),
       recorder_version: 2,
@@ -362,8 +358,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
       absent: [...absent].sort(),
       files: [...files].sort(),
       dirs: [...dirs].sort(),
-      packages: [...packages].sort(),
-      incomplete_receipt_reason: incompleteReason,
+      incomplete_reason: incompleteReason,
       recorder_ms: recorderMs + performance.now() - start,
     }
     writeFileSync(filename, JSON.stringify(record))

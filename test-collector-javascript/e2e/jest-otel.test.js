@@ -370,7 +370,7 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
 }
 
 ;(otelSupported ? describe : describe.skip)('file-backed parent export', () => {
-  test('records the suite’s OpenTelemetry imports but not the collector’s', async () => {
+  test('records dependencies alongside OpenTelemetry spans without listing installed packages', async () => {
     server = await startOtlpServer()
     const output = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-otel-inputs-'))
     try {
@@ -385,8 +385,10 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
       expect(server.spans().map(span => span.name).sort()).toEqual(['child', 'test.execution', 'test.execution'])
       const records = fs.readdirSync(output).map(file => JSON.parse(fs.readFileSync(path.join(output, file))))
       expect(records).toHaveLength(2)
-      expect(records.find(r => r.test_file.endsWith('0.test.js')).packages).not.toContain('@opentelemetry/api')
-      expect(records.find(r => r.test_file.endsWith('1.test.js')).packages).toContain('@opentelemetry/api')
+      for (const record of records) {
+        expect(record.files).toContain(record.test_file)
+        expect(record.files).not.toContainEqual(expect.stringContaining('node_modules/@opentelemetry/'))
+      }
     } finally {
       fs.rmSync(output, { recursive: true, force: true })
     }
