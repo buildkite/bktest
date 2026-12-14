@@ -9,7 +9,7 @@ leases in one of two ways:
   each lease. RSpec and pytest support this.
 - **With a new test command for each lease**, when you don't pass a command
   after `--`. bktec runs the test command configured like `bktec run` for each
-  lease and each local retry round. Jest, Playwright and pytest support this.
+  lease and each local retry round. Jest, Playwright, pytest, and Vitest support this.
 
 Both ways lease from a pool that `bktec pool plan` created, and share the same
 authentication, local and pool retries, muting, lease prefetching and fallback
@@ -133,6 +133,7 @@ its guide:
 - [Jest](./jest.md#run-tests-from-a-test-scheduler-pool)
 - [Playwright](./playwright.md#run-tests-from-a-test-scheduler-pool)
 - [pytest](./pytest.md#run-tests-from-a-test-scheduler-pool)
+- [Vitest](./vitest.md#run-tests-from-a-test-scheduler-pool)
 
 Test results are uploaded as they are with `bktec run`. A
 [Buildkite test collector](https://buildkite.com/docs/test-engine/test-collection)
