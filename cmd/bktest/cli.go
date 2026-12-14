@@ -790,9 +790,14 @@ var schedulerBaseURLFlag = &cli.StringFlag{
 	Sources: cli.EnvVars("BUILDKITE_TEST_SCHEDULER_BASE_URL"), Destination: &cfg.SchedulerBaseURL,
 }
 
+var runnerCountFlag = &cli.IntFlag{
+	Name: "runner-count", Value: 1, Usage: "Start `N` persistent pytest runners in each pool run job, each running its own leases, such as one per CPU; pool plan sizes jobs for them",
+	Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_RUNNER_COUNT"), Destination: &cfg.RunnerCount,
+}
+
 func poolPlanCommandFlags() []cli.Flag {
 	flags := []cli.Flag{
-		filesFlag, tagFiltersFlag, accessTokenFlag, maxParallelismFlag, targetTimeFlag, poolLeaseCostFlag, poolLeaseDurationFlag, poolLeaseMaxAttemptsFlag, poolRetryCountFlag,
+		filesFlag, tagFiltersFlag, accessTokenFlag, maxParallelismFlag, targetTimeFlag, runnerCountFlag, poolLeaseCostFlag, poolLeaseDurationFlag, poolLeaseMaxAttemptsFlag, poolRetryCountFlag,
 		poolIDFlag,
 		&cli.StringFlag{
 			Name: "pool-key", Usage: "Pool key within this build (defaults to BUILDKITE_STEP_ID)",
@@ -837,7 +842,7 @@ func poolExecCommandFlags() []cli.Flag {
 		&cli.DurationFlag{Name: "runner-startup-timeout", Value: time.Minute, Usage: "Persistent runner handshake timeout (Go duration, e.g. 1m)"},
 		&cli.DurationFlag{Name: "runner-batch-timeout", Value: 10 * time.Minute, Usage: "Persistent runner batch timeout including report submission"},
 		&cli.DurationFlag{Name: "runner-shutdown-timeout", Value: 90 * time.Second, Usage: "Runner exit and collector flush grace period"},
-		&cli.IntFlag{Name: "runner-count", Value: 1, Usage: "Start `N` persistent pytest runners in this job, each running its own leases, such as one per CPU", Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_RUNNER_COUNT"), Destination: &cfg.RunnerCount},
+		freshFlag(runnerCountFlag),
 		&cli.IntFlag{Name: "runner-max-result-mib", Value: 128, Usage: "Largest batch result in MiB the persistent runner may submit; bktest holds it in memory while parsing it", Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_RUNNER_MAX_RESULT_MIB")},
 	)
 }
