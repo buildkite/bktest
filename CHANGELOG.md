@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Add `bktest pool run --runner-count` to run several pytest persistent runners in one job, such as one per CPU, each leasing its own tests. See [Use several CPUs in one job](./docs/pytest.md#use-several-cpus-in-one-job).
+- Add `bktest pool run --runner-count` to run several pytest persistent runners in one job, such as one per CPU, each leasing its own tests. Pass the same `--runner-count` to `bktest pool plan` to size jobs for it. See [Use several CPUs in one job](./docs/pytest.md#use-several-cpus-in-one-job).
 - Run [Vitest files with Test Scheduler](./docs/vitest.md#run-tests-from-a-test-scheduler-pool), with local and pool retries.
 - Report whether `bktest` is working, done, or failed to [terminals that support program status](./README.md#terminal-status), with a short summary of failures. Set `BUILDKITE_PROGRAM_STATUS=false` to turn it off.
 

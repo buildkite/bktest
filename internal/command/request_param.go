@@ -82,6 +82,9 @@ func printRequested(w io.Writer, cfg *config.Config) {
 			target = cfg.TargetTime.String()
 		}
 		fmt.Fprintf(w, "  Target time: %s\n  Maximum nodes: %d\n", target, cfg.MaxParallelism)
+		if cfg.RunnerCount > 1 {
+			fmt.Fprintf(w, "  Runners per node: %d\n", cfg.RunnerCount)
+		}
 	}
 }
 

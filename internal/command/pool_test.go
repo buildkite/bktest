@@ -366,3 +366,47 @@ func TestResolvePrecreatedPoolSnapshot(t *testing.T) {
 	require.Equal(t, "is yellow", ready.MutedTests[0].Name)
 	require.Equal(t, "banana_spec.rb:4", ready.MutedTests[0].Path)
 }
+
+// Test Scheduler sizes the pool for runners, the unit that leases, and
+// pool plan exports the jobs that run them.
+func TestPoolPlanSizesJobsForRunnerCount(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test_kites.py"), []byte("def test_it():\n    pass\n"), 0600))
+	var requested int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/filter_tests"):
+			io.WriteString(w, `{"tests":[]}`)
+		case r.Method == http.MethodPost:
+			var request api.PoolPlanParams
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+			requested = request.Plan.MaxParallelism
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"id":"dynamic","state":"planning"}`)
+		default:
+			io.WriteString(w, `{"id":"dynamic","state":"consuming","parallelism":41,"muted_tests":[]}`)
+		}
+	}))
+	defer server.Close()
+	cfg := getConfig()
+	cfg.ServerBaseURL, cfg.PipelineSlug, cfg.PoolKey = server.URL, "pipeline", "pytest"
+	cfg.TestRunner, cfg.TestFilePattern = "pytest", filepath.Join(dir, "test_*.py")
+	cfg.MaxParallelism, cfg.RunnerCount = 300, 4
+	var buf bytes.Buffer
+	setPlanWriter(t, &buf)
+	stderr := captureStderr(t)
+	require.NoError(t, PoolPlan(context.Background(), cfg, "", PlanOutputJSON, ""))
+	// 300 jobs of 4 runners would be 1200, over the Scheduler's limit of 1000.
+	require.Equal(t, 1000, requested)
+	// 41 runners need 11 jobs of 4, the last one partly idle.
+	require.JSONEq(t, `{"BUILDKITE_TEST_ENGINE_POOL_ID":"dynamic","BUILDKITE_TEST_ENGINE_PARALLELISM":"11"}`, buf.String())
+	output := stderr()
+	require.Contains(t, output, "  Maximum nodes: 300\n  Runners per node: 4\n")
+	require.Contains(t, output, "  Parallelism: 11 (recommended 41 runners, 4 per job)\n")
+}
+
+func TestPoolPlanRejectsRunnerCountForRspec(t *testing.T) {
+	cfg := getConfig()
+	cfg.RunnerCount = 2
+	require.ErrorContains(t, PoolPlan(context.Background(), cfg, "", PlanOutputJSON, ""), "--runner-count above 1 isn't supported for rspec")
+}

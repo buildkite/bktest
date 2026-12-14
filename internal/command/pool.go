@@ -120,7 +120,7 @@ func poolPlanRequest(ctx context.Context, cfg *config.Config, testFileList strin
 		Suite: cfg.SuiteSlug, Pipeline: cfg.PipelineSlug, BuildID: cfg.BuildID, Key: cfg.PoolKey,
 		Plan: api.PoolPlan{
 			Runner: params.Runner, Branch: params.Branch, Tests: params.Tests,
-			MaxParallelism: params.MaxParallelism, TargetTime: params.TargetTime,
+			MaxParallelism: runnerParallelism(params.MaxParallelism, cfg.RunnerCount), TargetTime: params.TargetTime,
 			Selection: params.Selection, LocationPrefix: params.LocationPrefix, Metadata: params.Metadata,
 		},
 	}
@@ -136,9 +136,15 @@ func poolPlanRequest(ctx context.Context, cfg *config.Config, testFileList strin
 	return request, nil
 }
 
+// maxPoolParallelism is the largest max_parallelism Test Scheduler accepts.
+const maxPoolParallelism = 1000
+
 func PoolPlan(ctx context.Context, cfg *config.Config, testFileList string, output PlanOutput, template string) error {
 	if cfg.PoolID != "" {
 		return fmt.Errorf("pool plan requires a pool key, not a pool ID; pass the ID to pool run")
+	}
+	if _, err := multiProcessRunner(cfg); err != nil {
+		return err
 	}
 	printPlanningBanner(os.Stderr)
 	client := api.NewClient(api.ClientConfig{
@@ -160,12 +166,29 @@ func PoolPlan(ctx context.Context, cfg *config.Config, testFileList string, outp
 			// at what the server would have recommended.
 			fmt.Fprintf(os.Stderr, "⚠️ Test pool %s did not return recommended parallelism; falling back to --max-parallelism (%d).\n", pool.ID, parallelism)
 		} else {
-			parallelism = *pool.Parallelism
-			fmt.Fprintf(os.Stderr, "  Parallelism: %d (recommended)\n", parallelism)
+			parallelism = jobParallelism(*pool.Parallelism, cfg.RunnerCount)
+			if cfg.RunnerCount > 1 {
+				fmt.Fprintf(os.Stderr, "  Parallelism: %d (recommended %d runners, %d per job)\n", parallelism, *pool.Parallelism, cfg.RunnerCount)
+			} else {
+				fmt.Fprintf(os.Stderr, "  Parallelism: %d (recommended)\n", parallelism)
+			}
 		}
 		env["BUILDKITE_TEST_ENGINE_PARALLELISM"] = strconv.Itoa(parallelism)
 	}
 	return writePoolPlan(env, output, template)
+}
+
+// runnerParallelism asks Test Scheduler to size the pool for each runner, the
+// unit that leases, so its recommendation and lease budgets count runners.
+// --max-parallelism still caps jobs.
+func runnerParallelism(maxJobs, runnerCount int) int {
+	return min(maxJobs*max(runnerCount, 1), maxPoolParallelism)
+}
+
+// jobParallelism turns recommended runners into the jobs that run them.
+func jobParallelism(runners, runnerCount int) int {
+	runnerCount = max(runnerCount, 1)
+	return (runners + runnerCount - 1) / runnerCount
 }
 
 // poolSchedulerUnavailable reports whether err means Test Scheduler could not

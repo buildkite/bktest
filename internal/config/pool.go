@@ -84,6 +84,9 @@ func (c *Config) ValidateForPoolPlan() error {
 	if c.PoolRetryCount < 0 || c.PoolRetryCount == math.MaxInt {
 		c.errs.appendFieldError("pool-retry-count", "must be non-negative and leave room for the initial attempt")
 	}
+	if c.RunnerCount < 1 {
+		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "must be at least 1")
+	}
 	if c.PoolKey == "" {
 		c.PoolKey = c.StepID
 	}

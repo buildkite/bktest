@@ -201,6 +201,7 @@ to finish before they lease.
 | `--pool-lease-cost` | unset | Requested cost budget for each lease as `<dimension>=<budget>`; unset uses the Scheduler default. |
 | `--pool-lease-max-attempts` | `0` | Requested maximum attempts per lease; `0` uses the Scheduler default. |
 | `--pool-retry-count` | `0` | Retry failed or errored entries through the Scheduler, rerunning the whole entry. |
+| `--runner-count` | `1` | pytest only: size jobs with `--max-parallelism` for this many runners per `pool run` job; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 
 `pool run` takes these options:
 

@@ -155,4 +155,6 @@ Each runner leases, runs and completes its own tests, so a runner that finishes 
 
 Each runner sets `PYTEST_XDIST_WORKER` to `gw0`, `gw1` and so on, and `PYTEST_XDIST_WORKER_COUNT` to the runner count, so fixtures that separate workers by those variables keep working. `buildkite-pytest` also provides xdist's `worker_id` fixture, and pytest-django gives each runner its own test database.
 
+If `bktec pool plan` sizes workers with `--max-parallelism`, pass it the same runner count, or set `BUILDKITE_TEST_ENGINE_RUNNER_COUNT` for both steps. Test Scheduler then recommends parallelism for runners, and `pool plan` exports the number of jobs that run them, at most `--max-parallelism`. Without it, `pool plan` asks for a job per runner, and the extra jobs start after the pool is consumed and exit without running tests.
+
 bktec prefixes each runner's output, such as `[runner 1]`. If a runner crashes, the others keep going, its lease errors, and the job fails at the end. Retrying a failed job with more than one runner isn't tested yet.
