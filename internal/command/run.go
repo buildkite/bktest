@@ -105,6 +105,8 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 
 	// execute tests
 	programstatus.Working("Running tests")
+	// Read before running: retries replace the node's tests with the failed ones.
+	assignedTests := len(thisNodeTask.Tests) > 0
 	var timeline []api.Timeline
 	failOnNoTests := cfg.FailOnNoTests != nil && *cfg.FailOnNoTests
 	runResult, runErr := runTestsWithRetry(ctx, apiClient, cfg, testRunner, &thisNodeTask.Tests, cfg.MaxRetries, testPlan.MutedTests, &timeline, cfg.RetryForMutedTest, failOnNoTests)
@@ -127,7 +129,11 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 
 	err = runOutcome(testRunner.Name(), runResult, runErr)
-	programstatus.Finish(err, runStatusMessage(runResult, err))
+	statusMsg := runStatusMessage(runResult, err)
+	if !assignedTests && err == nil {
+		statusMsg = "No tests to run"
+	}
+	programstatus.Finish(err, statusMsg)
 	return err
 }
 
@@ -185,7 +191,8 @@ func runStatusMessage(runResult runner.RunResult, err error) string {
 	if summary := append(problems, others...); len(summary) > 0 {
 		return strings.Join(summary, ", ")
 	}
-	return "No tests to run"
+	// Some runners, such as Cypress, don't report results per test.
+	return "Tests passed"
 }
 
 func startOTLPRelay(cfg *config.Config) (*otlprelay.Relay, error) {

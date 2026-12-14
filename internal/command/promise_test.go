@@ -147,7 +147,7 @@ func TestRunStatusMessage(t *testing.T) {
 		{"passed", allPassed, nil, false, "1 passed"},
 		{"passed on retry", passedOnRetry, nil, false, "1 passed, 1 passed on retry"},
 		{"only muted and skipped tests ran", mutedAndSkipped, nil, false, "1 muted passed, 1 skipped"},
-		{"no tests", resultWith(nil, func(*runner.RunResult) {}), nil, false, "No tests to run"},
+		{"passed without per-test results", resultWith(nil, func(*runner.RunResult) {}), nil, false, "Tests passed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
