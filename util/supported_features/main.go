@@ -35,9 +35,10 @@ func main() {
 		TestCommand: "foo",
 	}
 
-	// NewCustom() method signature is incompatible with the other runners,
-	// drop the second return value
+	// NewCustom() and NewPytest() method signatures are incompatible with the
+	// other runners, drop the second return value
 	custom, _ := runner.NewCustom(runnerConfig)
+	pytest, _ := runner.NewPytest(runnerConfig)
 
 	runners := []runner.TestRunner{
 		runner.NewRspec(runnerConfig),
@@ -45,7 +46,7 @@ func main() {
 		runner.NewVitest(runnerConfig),
 		runner.NewPlaywright(runnerConfig),
 		runner.NewCypress(runnerConfig),
-		runner.NewPytest(runnerConfig),
+		pytest,
 		runner.NewGoTest(runnerConfig),
 		runner.NewCucumber(runnerConfig),
 		custom,
