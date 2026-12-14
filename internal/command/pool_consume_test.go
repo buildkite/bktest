@@ -184,11 +184,14 @@ describe('cart', () => describe('coupon', () => {
     fs.writeFileSync('sibling.ran', '')
   })
 }))`,
-		"ok.test.js":         `test('same name', () => {})`,
-		"failed.test.js":     `test('same name', () => { throw Error('failed') })`,
-		"muted.test.js":      `describe('outer', () => describe('inner', () => test('fails', () => { throw Error('muted') })))`,
-		"skipped.test.js":    `test.skip('later', () => {})`,
-		"broken.test.js":     `throw Error('load error')`,
+		"ok.test.js":      `test('same name', () => {})`,
+		"failed.test.js":  `test('same name', () => { throw Error('failed') })`,
+		"muted.test.js":   `describe('outer', () => describe('inner', () => test('fails', () => { throw Error('muted') })))`,
+		"skipped.test.js": `test.skip('later', () => {})`,
+		"broken.test.js":  `throw Error('load error')`,
+		// A muted failure must not hide an error outside the file's tests.
+		"teardown.test.js": `afterAll(() => { throw Error('afterAll') })
+describe('outer', () => describe('inner', () => test('fails', () => { throw Error('muted') })))`,
 		"unassigned.test.js": `throw Error('outside the lease')`,
 	} {
 		if err := os.WriteFile(name, []byte(source), 0600); err != nil {
@@ -201,7 +204,7 @@ describe('cart', () => describe('coupon', () => {
 	leases := [][]api.LeaseAttempt{
 		{attempt("flaky", "flaky.test.js"), attempt("muted", "./muted.test.js")},
 		{attempt("ok", "ok.test.js"), attempt("failed", "failed.test.js"), attempt("skipped", "skipped.test.js")},
-		{attempt("broken", "broken.test.js"), attempt("missing", "missing.test.js")},
+		{attempt("broken", "broken.test.js"), attempt("missing", "missing.test.js"), attempt("teardown", "teardown.test.js")},
 	}
 	cfg := config.New()
 	cfg.TestRunner = "vitest"
@@ -213,7 +216,7 @@ describe('cart', () => describe('coupon', () => {
 	want := map[string][]api.AttemptResult{
 		"lease-1": {{AttemptID: "flaky", Result: "passed"}, {AttemptID: "muted", Result: "passed"}},
 		"lease-2": {{AttemptID: "ok", Result: "passed"}, {AttemptID: "failed", Result: "failed"}, {AttemptID: "skipped", Result: "passed"}},
-		"lease-3": {{AttemptID: "broken", Result: "errored"}, {AttemptID: "missing", Result: "errored"}},
+		"lease-3": {{AttemptID: "broken", Result: "errored"}, {AttemptID: "missing", Result: "errored"}, {AttemptID: "teardown", Result: "errored"}},
 	}
 	if !reflect.DeepEqual(completed, want) {
 		t.Errorf("completed=%v, want %v", completed, want)
@@ -222,7 +225,7 @@ describe('cart', () => describe('coupon', () => {
 	if uploads != 5 {
 		t.Errorf("uploads=%d, want 5", uploads)
 	}
-	if err == nil || !strings.Contains(err.Error(), "passed attempts: 4; failed attempts: 1; errored attempts: 2") {
+	if err == nil || !strings.Contains(err.Error(), "passed attempts: 4; failed attempts: 1; errored attempts: 3") {
 		t.Fatalf("err=%v, want every attempt counted", err)
 	}
 }

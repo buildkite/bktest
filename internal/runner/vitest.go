@@ -165,6 +165,44 @@ func (v Vitest) Run(result *RunResult, testCases []plan.TestCase, retry bool) er
 	return cmdErr
 }
 
+// parseVitestBatchReport parses a Vitest report like a Jest one. Vitest doesn't
+// count files that fail outside their tests, so a file whose tests also failed
+// errors when it reports a message, such as from a top-level afterAll hook.
+// Otherwise a muted failure or a passing retry could hide the error. Vitest's
+// report omits errors in describe blocks' hooks, so those can't be detected.
+func parseVitestBatchReport(data []byte) (ParsedReport, error) {
+	parsed, err := parseJestBatchReport(data)
+	if err != nil {
+		return parsed, err
+	}
+	var report struct {
+		TestResults []struct {
+			FileName string `json:"name"`
+			Message  string `json:"message"`
+		} `json:"testResults"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		return ParsedReport{}, err
+	}
+	workDir, err := os.Getwd()
+	if err != nil {
+		return ParsedReport{}, err
+	}
+	for _, file := range report.TestResults {
+		if file.Message == "" {
+			continue
+		}
+		path, err := jestBatchPath(workDir, file.FileName)
+		if err != nil {
+			return ParsedReport{}, err
+		}
+		if !slices.Contains(parsed.ErroredFiles, path) {
+			parsed.ErroredFiles = append(parsed.ErroredFiles, path)
+		}
+	}
+	return parsed, nil
+}
+
 // RecordRetryNames reads the failed tests of a pool batch's report, so that
 // retrying them matches their full names like Run does.
 func (v Vitest) RecordRetryNames(data []byte) error {
