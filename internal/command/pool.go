@@ -120,7 +120,7 @@ func poolPlanRequest(ctx context.Context, cfg *config.Config, testFileList strin
 		Suite: cfg.SuiteSlug, Pipeline: cfg.PipelineSlug, BuildID: cfg.BuildID, Key: cfg.PoolKey,
 		Plan: api.PoolPlan{
 			Runner: params.Runner, Branch: params.Branch, Tests: params.Tests,
-			MaxParallelism: runnerParallelism(params.MaxParallelism, cfg.RunnerCount), TargetTime: params.TargetTime,
+			MaxParallelism: params.MaxParallelism, TargetTime: params.TargetTime,
 			Selection: params.Selection, LocationPrefix: params.LocationPrefix, Metadata: params.Metadata,
 		},
 	}
@@ -178,9 +178,9 @@ func PoolPlan(ctx context.Context, cfg *config.Config, testFileList string, outp
 	return writePoolPlan(env, output, template)
 }
 
-// runnerParallelism asks Test Scheduler to size the pool for each runner, the
-// unit that leases, so its recommendation and lease budgets count runners.
-// --max-parallelism still caps jobs.
+// runnerParallelism asks Test Engine to size the plan for each runner, the
+// unit that leases, so test filtering, the pool's recommendation and its lease
+// budgets all count runners. --max-parallelism still caps jobs.
 func runnerParallelism(maxJobs, runnerCount int) int {
 	return min(maxJobs*max(runnerCount, 1), maxPoolParallelism)
 }

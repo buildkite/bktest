@@ -115,7 +115,7 @@ func createRequestParam(ctx context.Context, cfg *config.Config, testTargets []s
 	params := api.TestPlanParams{
 		Identifier:     cfg.Identifier,
 		Parallelism:    cfg.Parallelism,
-		MaxParallelism: cfg.MaxParallelism,
+		MaxParallelism: runnerParallelism(cfg.MaxParallelism, cfg.RunnerCount),
 		TargetTime:     cfg.TargetTime.Seconds(),
 		Branch:         cfg.Branch,
 		Selection:      buildSelectionParams(cfg.SelectionStrategy, cfg.SelectionParams),
@@ -326,7 +326,7 @@ func filterAndExpandFiles(ctx context.Context, cfg *config.Config, client api.Cl
 	filteredFiles, err := client.FilterTests(ctx, cfg.SuiteSlug, api.FilterTestsParams{
 		Files:          files,
 		Env:            cfg.EnvPayload(),
-		MaxParallelism: cfg.MaxParallelism,
+		MaxParallelism: runnerParallelism(cfg.MaxParallelism, cfg.RunnerCount),
 		TargetTime:     cfg.TargetTime.Seconds(),
 	})
 	if err != nil {

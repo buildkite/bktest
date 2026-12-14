@@ -372,10 +372,13 @@ func TestResolvePrecreatedPoolSnapshot(t *testing.T) {
 func TestPoolPlanSizesJobsForRunnerCount(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "test_kites.py"), []byte("def test_it():\n    pass\n"), 0600))
-	var requested int
+	var requested, filtered int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/filter_tests"):
+			var filter api.FilterTestsParams
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&filter))
+			filtered = filter.MaxParallelism
 			io.WriteString(w, `{"tests":[]}`)
 		case r.Method == http.MethodPost:
 			var request api.PoolPlanParams
@@ -398,6 +401,8 @@ func TestPoolPlanSizesJobsForRunnerCount(t *testing.T) {
 	require.NoError(t, PoolPlan(context.Background(), cfg, "", PlanOutputJSON, ""))
 	// 300 jobs of 4 runners would be 1200, over the Scheduler's limit of 1000.
 	require.Equal(t, 1000, requested)
+	// Slow files are split for the runners too.
+	require.Equal(t, 1000, filtered)
 	// 41 runners need 11 jobs of 4, the last one partly idle.
 	require.JSONEq(t, `{"BUILDKITE_TEST_ENGINE_POOL_ID":"dynamic","BUILDKITE_TEST_ENGINE_PARALLELISM":"11"}`, buf.String())
 	output := stderr()
