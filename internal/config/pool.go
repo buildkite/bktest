@@ -161,14 +161,11 @@ func (c *Config) validateVitestPoolSplit() {
 
 // ValidateForPoolConsume also checks what running the test command needs, and
 // resolves the collector upload token like bktec run.
-func (c *Config) ValidateForPoolConsume(localRetries int) error {
+func (c *Config) ValidateForPoolConsume() error {
 	if !c.supportsPoolCommand() {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "running the test command per lease requires jest, playwright, pytest or vitest; pass a persistent runner after -- for rspec")
 	}
 	c.validateVitestPoolSplit()
-	if c.TestRunner == "vitest" && localRetries > 0 {
-		c.errs.appendFieldError("--local-retry-count", "is not supported for Vitest pools; use --pool-retry-count on bktest pool plan to retry whole files")
-	}
 	if c.RunnerCount != 1 {
 		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "requires a persistent runner after --")
 	}

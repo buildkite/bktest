@@ -74,12 +74,11 @@ func TestValidatePoolExecAndConsumeRunners(t *testing.T) {
 			}
 			c.PoolFallback = tc.poolFallback
 			c.TestCommand, c.RetryCommand = tc.testCommand, tc.retryCommand
-			var err error
+			validate := c.ValidateForPoolExec
 			if tc.command == "consume" {
-				err = c.ValidateForPoolConsume(0)
-			} else {
-				err = c.ValidateForPoolExec()
+				validate = c.ValidateForPoolConsume
 			}
+			err := validate()
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError)
 				return
@@ -197,7 +196,7 @@ func TestPoolRunnerCountIsAtLeastOne(t *testing.T) {
 	c := New()
 	c.PoolID, c.OrganizationSlug, c.SuiteSlug, c.TestRunner = "pool-1", "acme", "suite", "pytest"
 	c.AccessToken, c.OIDC, c.RunnerCount = "header.payload.signature", false, 2
-	require.ErrorContains(t, c.ValidateForPoolConsume(0), "--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT requires a persistent runner after --")
+	require.ErrorContains(t, c.ValidateForPoolConsume(), "--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT requires a persistent runner after --")
 }
 
 func TestPoolRejectsDisabledOIDCWithAPIToken(t *testing.T) {

@@ -91,4 +91,12 @@ If the Buildkite test collector uploads your results, omit `--upload-results`. C
 
 Vitest matches paths by substring, ignoring case. For example, `cart.test.js` also matches `shop/cart.test.js`. If Vitest runs tests outside the assigned batch, `bktest` marks the batch as errored. If the JSON report omits an assigned file, `bktest` marks that file's attempt as errored.
 
-To retry a failed file once, set `--pool-retry-count 1` on `bktest pool plan`. This reruns the whole file, including tests that passed. Vitest pools don't support `--split-by-example`, `--local-retry-count`, or a persistent runner after `--`.
+To retry failed tests in the same worker, set `--local-retry-count`. `bktest` runs only the failed tests, in their own files, with this retry command:
+
+```sh
+npx vitest run {{testExamples}} --testNamePattern '{{testNamePattern}}' --reporter=default --reporter=json --outputFile {{resultPath}}
+```
+
+If you set `BUILDKITE_TEST_ENGINE_RETRY_CMD`, include `{{testExamples}}` so retries run only those files.
+
+To retry a failed file on any worker, set `--pool-retry-count` on `bktest pool plan`. This reruns the whole file, including tests that passed. Vitest pools don't support `--split-by-example` or a persistent runner after `--`.

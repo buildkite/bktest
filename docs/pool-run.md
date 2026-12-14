@@ -9,11 +9,11 @@ leases in one of two ways:
   each lease. RSpec and pytest support this.
 - **With a new test command for each lease**, when you don't pass a command
   after `--`. bktec runs the test command configured like `bktec run` for each
-  lease. Jest, Playwright, pytest, and Vitest support this.
+  lease and each local retry round. Jest, Playwright, pytest, and Vitest support this.
 
 Both ways lease from a pool that `bktec pool plan` created, and share the same
-authentication, pool retries, muting, lease prefetching, and fallback
-when Test Scheduler is unavailable. All runners except Vitest also support local retries.
+authentication, local and pool retries, muting, lease prefetching and fallback
+when Test Scheduler is unavailable.
 
 > [!NOTE]
 > `bktec pool run` replaces `bktec pool exec` and `bktec pool consume`, which
@@ -259,7 +259,7 @@ The retry count is fixed when the pool is created and is part of its planning
 fingerprint. Use the same value when repeating planning for the same build and
 pool key. It does not apply to local fallback execution. `--pool-lease-max-attempts` controls lease size, not retries.
 
-For runners other than Vitest, `--local-retry-count` retries failed tests in the same worker. These retries
+`--local-retry-count` retries failed tests in the same worker. These retries
 do not create additional Scheduler attempts. Muted failures are not retried.
 Local retries reset for each Scheduler attempt: with `--pool-retry-count 2`
 and `--local-retry-count 2`, an always-failing test can run up to nine times.

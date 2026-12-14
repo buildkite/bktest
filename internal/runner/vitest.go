@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -152,13 +153,7 @@ func (v Vitest) Run(result *RunResult, testCases []plan.TestCase, retry bool) er
 				continue
 			}
 
-			// Vitest 4 matches space-separated names; Vitest 5 uses " > ".
-			// JSON fullName still uses spaces in both, so derive both from titles.
-			titles := append(slices.Clone(example.AncestorTitles), example.Title)
-			v.retryNames[testIdentifier(testCase)] = slices.Compact([]string{
-				strings.Join(titles, " "),
-				strings.Join(titles, " > "),
-			})
+			v.recordRetryNames(testCase, example)
 			result.RecordTestResult(testCase, status)
 		}
 	}
@@ -168,6 +163,42 @@ func (v Vitest) Run(result *RunResult, testCases []plan.TestCase, retry bool) er
 	}
 
 	return cmdErr
+}
+
+// RecordRetryNames reads the failed tests of a pool batch's report, so that
+// retrying them matches their full names like Run does.
+func (v Vitest) RecordRetryNames(data []byte) error {
+	var report JestReport
+	if err := json.Unmarshal(data, &report); err != nil {
+		return err
+	}
+	workDir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	for _, file := range report.TestResults {
+		path, err := jestBatchPath(workDir, file.FileName)
+		if err != nil {
+			return err
+		}
+		for _, example := range file.AssertionResults {
+			if example.Status == "failed" {
+				// Matches the test case the pool batch parser reports.
+				v.recordRetryNames(plan.TestCase{Scope: strings.Join(example.AncestorTitles, " "), Name: example.Title, Path: path}, example)
+			}
+		}
+	}
+	return nil
+}
+
+func (v Vitest) recordRetryNames(testCase plan.TestCase, example JestExample) {
+	// Vitest 4 matches space-separated names; Vitest 5 uses " > ".
+	// JSON fullName still uses spaces in both, so derive both from titles.
+	titles := append(slices.Clone(example.AncestorTitles), example.Title)
+	v.retryNames[testIdentifier(testCase)] = slices.Compact([]string{
+		strings.Join(titles, " "),
+		strings.Join(titles, " > "),
+	})
 }
 
 func (v Vitest) CommandNameAndArgs(testCases []plan.TestCase, retry bool) (string, []string, error) {

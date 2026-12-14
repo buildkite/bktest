@@ -168,14 +168,22 @@ func TestPoolConsumeVitest(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	for name, source := range map[string]string{
-		// The Scheduler leases the whole file again after the first failure.
+		// The nested test fails on its first run only, so the local retry passes
+		// it. Its sibling fails if it runs again, so the retry must match the
+		// failed test's full name exactly, in Vitest 4 and 5.
 		"flaky.test.js": `const fs = require('fs')
-test('passes on retry', () => {
-  if (!fs.existsSync('flaky.ran')) {
-    fs.writeFileSync('flaky.ran', '')
-    throw Error('first run')
-  }
-})`,
+describe('cart', () => describe('coupon', () => {
+  test('applies', () => {
+    if (!fs.existsSync('flaky.ran')) {
+      fs.writeFileSync('flaky.ran', '')
+      throw Error('first run')
+    }
+  })
+  test('applies twice', () => {
+    if (fs.existsSync('sibling.ran')) throw Error('ran again')
+    fs.writeFileSync('sibling.ran', '')
+  })
+}))`,
 		"ok.test.js":         `test('same name', () => {})`,
 		"failed.test.js":     `test('same name', () => { throw Error('failed') })`,
 		"muted.test.js":      `describe('outer', () => describe('inner', () => test('fails', () => { throw Error('muted') })))`,
@@ -193,26 +201,28 @@ test('passes on retry', () => {
 	leases := [][]api.LeaseAttempt{
 		{attempt("flaky", "flaky.test.js"), attempt("muted", "./muted.test.js")},
 		{attempt("ok", "ok.test.js"), attempt("failed", "failed.test.js"), attempt("skipped", "skipped.test.js")},
-		{attempt("broken", "broken.test.js"), attempt("missing", "missing.test.js"), attempt("retry", "flaky.test.js")},
+		{attempt("broken", "broken.test.js"), attempt("missing", "missing.test.js")},
 	}
 	cfg := config.New()
 	cfg.TestRunner = "vitest"
 	cfg.ResultPath = filepath.Join(dir, "vitest.json")
 	cfg.TestCommand = vitest + " run --globals {{testExamples}} --reporter=json --outputFile {{resultPath}}"
-	completed, uploads, err := consumeTestLeases(t, cfg, leases, "outer inner", 0)
+	cfg.RetryCommand = vitest + " run --globals {{testExamples}} --testNamePattern '{{testNamePattern}}' --reporter=json --outputFile {{resultPath}}"
+	completed, uploads, err := consumeTestLeases(t, cfg, leases, "outer inner", 1)
 
 	want := map[string][]api.AttemptResult{
-		"lease-1": {{AttemptID: "flaky", Result: "failed"}, {AttemptID: "muted", Result: "passed"}},
+		"lease-1": {{AttemptID: "flaky", Result: "passed"}, {AttemptID: "muted", Result: "passed"}},
 		"lease-2": {{AttemptID: "ok", Result: "passed"}, {AttemptID: "failed", Result: "failed"}, {AttemptID: "skipped", Result: "passed"}},
-		"lease-3": {{AttemptID: "broken", Result: "errored"}, {AttemptID: "missing", Result: "errored"}, {AttemptID: "retry", Result: "passed"}},
+		"lease-3": {{AttemptID: "broken", Result: "errored"}, {AttemptID: "missing", Result: "errored"}},
 	}
 	if !reflect.DeepEqual(completed, want) {
 		t.Errorf("completed=%v, want %v", completed, want)
 	}
-	if uploads != len(leases) {
-		t.Errorf("uploads=%d, want one per lease", uploads)
+	// Each lease runs once and lease 1 and 2 retry their failed tests once.
+	if uploads != 5 {
+		t.Errorf("uploads=%d, want 5", uploads)
 	}
-	if err == nil || !strings.Contains(err.Error(), "passed attempts: 4; failed attempts: 2; errored attempts: 2") {
+	if err == nil || !strings.Contains(err.Error(), "passed attempts: 4; failed attempts: 1; errored attempts: 2") {
 		t.Fatalf("err=%v, want every attempt counted", err)
 	}
 }

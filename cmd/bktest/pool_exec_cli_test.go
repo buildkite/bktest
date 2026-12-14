@@ -19,7 +19,6 @@ func TestPoolRunCLIChoosesRunner(t *testing.T) {
 	}{
 		{name: "runner after -- runs pool exec", runner: "jest", args: []string{"--", "buildkite-rspec"}, wantError: "a persistent runner after -- requires rspec or pytest"},
 		{name: "no runner runs pool consume", runner: "rspec", wantError: "running the test command per lease requires jest, playwright, pytest or vitest"},
-		{name: "vitest retries whole files only", runner: "vitest", args: []string{"--local-retry-count=1"}, wantError: "use --pool-retry-count"},
 		{name: "vitest runs whole files only", runner: "vitest", args: []string{"--split-by-example"}, wantError: "split by example is not supported for Vitest pools"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
