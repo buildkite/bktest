@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 - Add `bktest pool run --runner-count` to run several pytest persistent runners in one job, such as one per CPU, each leasing its own tests. See [Use several CPUs in one job](./docs/pytest.md#use-several-cpus-in-one-job).
+- Run [Vitest files with Test Scheduler](./docs/vitest.md#run-tests-from-a-test-scheduler-pool). Use `--pool-retry-count` to retry whole files.
 
 ## 3.8.1 - 2026-12-09
 - Fix Jest and Vitest local retries recording an extra skipped execution for every test that didn't run again, when bktest uploads results.
