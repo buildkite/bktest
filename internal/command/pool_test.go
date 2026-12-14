@@ -394,19 +394,19 @@ func TestPoolPlanSizesJobsForRunnerCount(t *testing.T) {
 	cfg := getConfig()
 	cfg.ServerBaseURL, cfg.PipelineSlug, cfg.PoolKey = server.URL, "pipeline", "pytest"
 	cfg.TestRunner, cfg.TestFilePattern = "pytest", filepath.Join(dir, "test_*.py")
-	cfg.MaxParallelism, cfg.RunnerCount = 300, 4
+	cfg.MaxParallelism, cfg.RunnerCount = 30, 4
 	var buf bytes.Buffer
 	setPlanWriter(t, &buf)
 	stderr := captureStderr(t)
 	require.NoError(t, PoolPlan(context.Background(), cfg, "", PlanOutputJSON, ""))
-	// 300 jobs of 4 runners would be 1200, over the Scheduler's limit of 1000.
-	require.Equal(t, 1000, requested)
+	// 30 jobs of 4 runners.
+	require.Equal(t, 120, requested)
 	// Slow files are split for the runners too.
-	require.Equal(t, 1000, filtered)
+	require.Equal(t, 120, filtered)
 	// 41 runners need 11 jobs of 4, the last one partly idle.
 	require.JSONEq(t, `{"BUILDKITE_TEST_ENGINE_POOL_ID":"dynamic","BUILDKITE_TEST_ENGINE_PARALLELISM":"11"}`, buf.String())
 	output := stderr()
-	require.Contains(t, output, "  Maximum nodes: 300\n  Runners per node: 4\n")
+	require.Contains(t, output, "  Maximum nodes: 30\n  Runners per node: 4\n")
 	require.Contains(t, output, "  Parallelism: 11 (recommended 41 runners, 4 per job)\n")
 }
 

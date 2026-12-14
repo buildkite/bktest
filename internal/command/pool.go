@@ -136,9 +136,6 @@ func poolPlanRequest(ctx context.Context, cfg *config.Config, testFileList strin
 	return request, nil
 }
 
-// maxPoolParallelism is the largest max_parallelism Test Scheduler accepts.
-const maxPoolParallelism = 1000
-
 func PoolPlan(ctx context.Context, cfg *config.Config, testFileList string, output PlanOutput, template string) error {
 	if cfg.PoolID != "" {
 		return fmt.Errorf("pool plan requires a pool key, not a pool ID; pass the ID to pool run")
@@ -182,7 +179,7 @@ func PoolPlan(ctx context.Context, cfg *config.Config, testFileList string, outp
 // unit that leases, so test filtering, the pool's recommendation and its lease
 // budgets all count runners. --max-parallelism still caps jobs.
 func runnerParallelism(maxJobs, runnerCount int) int {
-	return min(maxJobs*max(runnerCount, 1), maxPoolParallelism)
+	return maxJobs * max(runnerCount, 1)
 }
 
 // jobParallelism turns recommended runners into the jobs that run them.
