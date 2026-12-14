@@ -21,6 +21,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/config"
 	"github.com/buildkite/bktest/v3/internal/debug"
 	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/buildkite/bktest/v3/internal/programstatus"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
 	"github.com/urfave/cli/v3"
@@ -32,16 +33,9 @@ func PoolExec(ctx context.Context, cfg *config.Config, files string, argv []stri
 	if len(argv) == 0 {
 		return errors.New("pool exec requires a runner executable")
 	}
-	var processes runner.MultiProcessRunner
-	if cfg.RunnerCount > 1 {
-		testRunner, err := runner.DetectRunner(cfg)
-		if err != nil {
-			return err
-		}
-		var ok bool
-		if processes, ok = testRunner.(runner.MultiProcessRunner); !ok {
-			return fmt.Errorf("--runner-count above 1 isn't supported for %s", cfg.TestRunner)
-		}
+	processes, err := multiProcessRunner(cfg)
+	if err != nil {
+		return err
 	}
 	return poolWork(ctx, cfg, files, retries, func(ctx context.Context, source *poolSource) error {
 		// #nosec G204 G702 -- the runner executable and arguments are explicitly supplied by the CLI user after --.
@@ -60,6 +54,24 @@ func PoolExec(ctx context.Context, cfg *config.Config, files string, argv []stri
 		}
 		return runnerexec.Run(ctx, cmd, source, opts)
 	})
+}
+
+// multiProcessRunner returns the runner that names each of a job's runner
+// processes, or nil for one runner. It rejects --runner-count above 1 for
+// runners that can't run several.
+func multiProcessRunner(cfg *config.Config) (runner.MultiProcessRunner, error) {
+	if cfg.RunnerCount <= 1 {
+		return nil, nil
+	}
+	testRunner, err := runner.DetectRunner(cfg)
+	if err != nil {
+		return nil, err
+	}
+	processes, ok := testRunner.(runner.MultiProcessRunner)
+	if !ok {
+		return nil, fmt.Errorf("--runner-count above 1 isn't supported for %s", cfg.TestRunner)
+	}
+	return processes, nil
 }
 
 // runnerPrefix names runner i in its output and lease log lines.
@@ -571,6 +583,7 @@ func runPool(ctx context.Context, client poolScheduler, pool api.Pool, retries, 
 // error stops them all; a runner crash stops only that runner.
 func runPoolRunners(ctx context.Context, client poolScheduler, pool api.Pool, retries, jobRetryCount, runners int, leases *log.Logger, run poolRunner, checkJob func(context.Context) (bool, error)) error {
 	fmt.Println("+++ Buildkite Test Engine Client: Running tests")
+	programstatus.Working("Running tests")
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var prefetchSlot chan struct{}

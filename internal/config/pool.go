@@ -44,6 +44,14 @@ func (c *Config) validatePoolAPI() bool {
 	return true
 }
 
+func (c *Config) supportsPoolCommand() bool {
+	return c.TestRunner == "jest" || c.TestRunner == "playwright" || c.TestRunner == "pytest" || c.TestRunner == "vitest"
+}
+
+func (c *Config) SupportsPoolPlanning() bool {
+	return c.TestRunner == "rspec" || c.supportsPoolCommand()
+}
+
 // ValidateForPoolPlan does not require static-plan identifiers, lane sizing or
 // execution output paths.
 func (c *Config) ValidateForPoolPlan() error {
@@ -76,6 +84,9 @@ func (c *Config) ValidateForPoolPlan() error {
 	if c.PoolRetryCount < 0 || c.PoolRetryCount == math.MaxInt {
 		c.errs.appendFieldError("pool-retry-count", "must be non-negative and leave room for the initial attempt")
 	}
+	if c.RunnerCount < 1 {
+		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "must be at least 1")
+	}
 	if c.PoolKey == "" {
 		c.PoolKey = c.StepID
 	}
@@ -88,14 +99,15 @@ func (c *Config) ValidateForPoolPlan() error {
 	if c.PipelineSlug == "" {
 		c.errs.appendFieldError("BUILDKITE_PIPELINE_SLUG", "must not be blank")
 	}
-	if c.TestRunner != "rspec" && c.TestRunner != "jest" && c.TestRunner != "playwright" && c.TestRunner != "pytest" {
-		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "pool planning requires rspec, jest, playwright or pytest")
+	if !c.SupportsPoolPlanning() {
+		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "pool planning requires rspec, jest, playwright, pytest or vitest")
 	}
 	// A Playwright example is one test in one project, but its file:line runs
 	// the test in every project, so pools only lease Playwright files.
 	if c.TestRunner == "playwright" && c.SplitByExample {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_SPLIT_BY_EXAMPLE", "split by example is not supported for Playwright pools")
 	}
+	c.validateVitestPoolSplit()
 	if c.TagFilters != "" {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TAG_FILTERS", "tag filtering is not supported for test pools")
 	}
@@ -128,7 +140,7 @@ func (c *Config) validatePoolWorker() error {
 // ValidateForPoolExec only allows the runners that have a persistent runner.
 func (c *Config) ValidateForPoolExec() error {
 	if c.TestRunner != "rspec" && c.TestRunner != "pytest" {
-		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "a persistent runner after -- requires rspec or pytest; omit it to run jest or playwright with the test command")
+		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "a persistent runner after -- requires rspec or pytest; omit it to run jest, playwright or vitest with the test command")
 	}
 	c.PersistentRunner = true
 	if c.RunnerCount < 1 {
@@ -147,12 +159,19 @@ func (c *Config) ValidateForPoolExec() error {
 	return c.validatePoolWorker()
 }
 
+func (c *Config) validateVitestPoolSplit() {
+	if c.TestRunner == "vitest" && c.SplitByExample {
+		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_SPLIT_BY_EXAMPLE", "split by example is not supported for Vitest pools")
+	}
+}
+
 // ValidateForPoolConsume also checks what running the test command needs, and
 // resolves the collector upload token like bktec run.
 func (c *Config) ValidateForPoolConsume() error {
-	if c.TestRunner != "jest" && c.TestRunner != "playwright" && c.TestRunner != "pytest" {
-		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "running the test command per lease requires jest, playwright or pytest; pass a persistent runner after -- for rspec")
+	if !c.supportsPoolCommand() {
+		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "running the test command per lease requires jest, playwright, pytest or vitest; pass a persistent runner after -- for rspec")
 	}
+	c.validateVitestPoolSplit()
 	if c.RunnerCount != 1 {
 		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "requires a persistent runner after --")
 	}

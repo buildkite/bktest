@@ -17,7 +17,8 @@ func TestValidatePoolPlanIdentity(t *testing.T) {
 		{"explicit key", "shared", "", "rspec", ""},
 		{"missing key", "", "", "rspec", "POOL_KEY"},
 		{"jest", "shared", "", "jest", ""},
-		{"unsupported runner", "shared", "", "cypress", "requires rspec, jest, playwright or pytest"},
+		{"vitest", "shared", "", "vitest", ""},
+		{"unsupported runner", "shared", "", "cypress", "requires rspec, jest, playwright, pytest or vitest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := New()
@@ -59,7 +60,8 @@ func TestValidatePoolExecAndConsumeRunners(t *testing.T) {
 		{name: "consume runs pytest with its default result path", command: "consume", runner: "pytest"},
 		{name: "consume rejects pytest fail-fast", command: "consume", runner: "pytest", testCommand: "pytest -q --maxfail=2 {{testExamples}}", wantError: "BUILDKITE_TEST_ENGINE_TEST_CMD"},
 		{name: "consume rejects pytest fail-fast retries", command: "consume", runner: "pytest", retryCommand: "pytest -x {{testExamples}}", wantError: "BUILDKITE_TEST_ENGINE_RETRY_CMD"},
-		{name: "consume runs jest, playwright or pytest", command: "consume", runner: "rspec", resultPath: "out.json", wantError: "running the test command per lease requires jest, playwright or pytest"},
+		{name: "consume runs vitest", command: "consume", runner: "vitest", resultPath: "results.json"},
+		{name: "consume rejects rspec", command: "consume", runner: "rspec", resultPath: "out.json", wantError: "running the test command per lease requires jest, playwright, pytest or vitest"},
 		{name: "consume reads the result path", command: "consume", runner: "jest", wantError: "BUILDKITE_TEST_ENGINE_RESULT_PATH"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
