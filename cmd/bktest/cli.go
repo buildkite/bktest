@@ -837,6 +837,7 @@ func poolExecCommandFlags() []cli.Flag {
 		&cli.DurationFlag{Name: "runner-startup-timeout", Value: time.Minute, Usage: "Persistent runner handshake timeout (Go duration, e.g. 1m)"},
 		&cli.DurationFlag{Name: "runner-batch-timeout", Value: 10 * time.Minute, Usage: "Persistent runner batch timeout including report submission"},
 		&cli.DurationFlag{Name: "runner-shutdown-timeout", Value: 90 * time.Second, Usage: "Runner exit and collector flush grace period"},
+		&cli.IntFlag{Name: "runner-count", Value: 1, Usage: "Start `N` persistent pytest runners in this job, each running its own leases, such as one per CPU", Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_RUNNER_COUNT"), Destination: &cfg.RunnerCount},
 		&cli.IntFlag{Name: "runner-max-result-mib", Value: 128, Usage: "Largest batch result in MiB the persistent runner may submit; bktest holds it in memory while parsing it", Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_RUNNER_MAX_RESULT_MIB")},
 	)
 }

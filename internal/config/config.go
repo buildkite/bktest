@@ -74,6 +74,8 @@ type Config struct {
 	PoolKey              string `json:"-"`
 	PoolLeaseMaxAttempts int    `json:"-"`
 	PoolRetryCount       int    `json:"-"`
+	// RunnerCount is how many persistent runners pool run starts in this job.
+	RunnerCount int `json:"-"`
 	// PoolLeaseCost is --pool-lease-cost as given, <dimension>=<budget>.
 	// PoolLeaseDurationMS is its deprecated duration_p50_ms alias. Validation
 	// parses either into PoolLeaseCosts, which pool planning sends.
@@ -153,7 +155,7 @@ type Config struct {
 }
 
 func New() Config {
-	return Config{errs: InvalidConfigError{}}
+	return Config{errs: InvalidConfigError{}, RunnerCount: 1}
 }
 
 // ShouldCollectGitMetadata reports whether git metadata should be

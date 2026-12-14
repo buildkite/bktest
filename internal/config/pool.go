@@ -128,6 +128,9 @@ func (c *Config) ValidateForPoolExec() error {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "a persistent runner after -- requires rspec or pytest; omit it to run jest or playwright with the test command")
 	}
 	c.PersistentRunner = true
+	if c.RunnerCount < 1 {
+		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "must be at least 1")
+	}
 	// buildkite-pytest reports buildkite-test-collector's JSON, so pytest
 	// tests are planned with its scopes. A command with --junit-xml asks for
 	// JUnit scopes, which wouldn't match.
@@ -146,6 +149,9 @@ func (c *Config) ValidateForPoolExec() error {
 func (c *Config) ValidateForPoolConsume() error {
 	if c.TestRunner != "jest" && c.TestRunner != "playwright" && c.TestRunner != "pytest" {
 		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_TEST_RUNNER", "running the test command per lease requires jest, playwright or pytest; pass a persistent runner after -- for rspec")
+	}
+	if c.RunnerCount != 1 {
+		c.errs.appendFieldError("--runner-count / BUILDKITE_TEST_ENGINE_RUNNER_COUNT", "requires a persistent runner after --")
 	}
 	// Like bktec run, pytest writes its report to a temporary file by default.
 	if c.ResultPath == "" && c.TestRunner != "pytest" {

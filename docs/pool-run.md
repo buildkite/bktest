@@ -208,6 +208,7 @@ to finish before they lease.
 | `--pool-id` | required | The ID of the pool created by `bktec pool plan`. |
 | `--pool-fallback` | `false` | Run this job's share of a local split instead of leasing. `pool plan` sets `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true` when it falls back. |
 | `--local-retry-count` | `0` | Retry failed, unmuted tests locally before reporting the Scheduler attempt. |
+| `--runner-count` | `1` | pytest persistent runner only: start this many runners in the job, each leasing its own tests; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 | `--runner-startup-timeout` | `1m` | Persistent runner only: wait for the runner to become ready. |
 | `--runner-batch-timeout` | `10m` | Persistent runner only: allow a batch to run and submit its report. |
 | `--runner-max-result-mib` | `128` | Persistent runner only: the largest batch report the runner may submit, in MiB. A larger report errors the run with its batch ID and size. bktest holds about three to four times the report's size in memory while reading it. Also `BUILDKITE_TEST_ENGINE_RUNNER_MAX_RESULT_MIB`. |

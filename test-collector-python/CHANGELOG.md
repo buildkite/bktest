@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `buildkite-pytest` provides pytest-xdist's `worker_id` fixture and a
+  separate pytest-django test database for each runner started by
+  `bktest pool run --runner-count`. It now names `--dist` and `--tx` as
+  well as `-n` when rejecting xdist distribution.
+
 ## 1.10.1
 
 - Fix `buildkite-pytest` on pytest 9.1 and later, where tests in batches after
