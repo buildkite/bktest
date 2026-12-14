@@ -370,6 +370,28 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
 }
 
 ;(otelSupported ? describe : describe.skip)('file-backed parent export', () => {
+  test('records the suite’s OpenTelemetry imports but not the collector’s', async () => {
+    server = await startOtlpServer()
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-otel-inputs-'))
+    try {
+      const result = await spoolRun({
+        files: 2, args: ['--runInBand'],
+        env: { BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+        body: `test('work', () => {
+          if (__filename.endsWith('1.test.js')) require('@opentelemetry/api').trace.getTracer('fixture').startSpan('child').end()
+        })`,
+      })
+      expect(result.code).toBe(0)
+      expect(server.spans().map(span => span.name).sort()).toEqual(['child', 'test.execution', 'test.execution'])
+      const records = fs.readdirSync(output).map(file => JSON.parse(fs.readFileSync(path.join(output, file))))
+      expect(records).toHaveLength(2)
+      expect(records.find(r => r.test_file.endsWith('0.test.js')).packages).not.toContain('@opentelemetry/api')
+      expect(records.find(r => r.test_file.endsWith('1.test.js')).packages).toContain('@opentelemetry/api')
+    } finally {
+      fs.rmSync(output, { recursive: true, force: true })
+    }
+  }, 30000)
+
   test('keeps test and child uploads enabled for an inherited-property sampler name', async () => {
     server = await startOtlpServer()
     const result = await spoolRun({ args: ['--runInBand'], env: { OTEL_TRACES_SAMPLER: '__proto__' } })

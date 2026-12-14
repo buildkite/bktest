@@ -41,6 +41,10 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     testLocationInResults: true
     ```
 
+    To [record dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#record-dependencies) with Jest 29 or 30, set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. bktest supplies the runtime by default. If you run Jest directly, set `runtime: 'buildkite-test-collector/jest/runtime'`.
+
+    Records go to `<rootDir>/tmp/jest-depmap/records`. Run the full suite when Babel or Jest configuration changes. The recorder can't see lookups outside Jest's sandbox.
+
     Prefer `BUILDKITE_ANALYTICS_TOKEN`: `jest --showConfig` and config-dumping reporters can print reporter options.
 
     If you would like to pass in the API token using a custom environment variable, you can do so using the report options.

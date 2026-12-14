@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -35,6 +36,11 @@ func commandWithEnvironment(runner TestRunner, commandName string, commandArgs [
 		}
 	}
 	cmd.Env = environmentWithOverrides(os.Environ(), overrides)
+
+	if slices.Contains(cmd.Env, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1") && runner.Name() == "Jest" {
+		configureJestRecording(cmd)
+	}
+
 	return cmd
 }
 

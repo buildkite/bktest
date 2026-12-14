@@ -3,12 +3,13 @@ const { createRequire } = require('module')
 const { describeError } = require('../util/otel/warn')
 
 // Prefer the running jest-runner's dependencies, including under Plug'n'Play.
-const BaseRuntime = (() => {
+const { BaseRuntime, load } = (() => {
   const candidates = [module.parent?.filename, path.join(process.cwd(), 'package.json'), __filename].filter(Boolean)
   for (const from of candidates) {
     try {
-      const mod = createRequire(from)('jest-runtime')
-      return mod.default || mod
+      const load = createRequire(from)
+      const mod = load('jest-runtime')
+      return { BaseRuntime: mod.default || mod, load }
     } catch {
       // try the next location
     }
@@ -20,8 +21,15 @@ const BaseRuntime = (() => {
 const extend = (Base) => class BuildkiteTestEngineRuntime extends Base {
   constructor(config, environment, ...rest) {
     super(config, environment, ...rest)
-    if (environment?._buildkite) return
     const [, , , , testPath, globalConfig] = rest
+    if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1') {
+      try {
+        this._buildkiteRecord = require('./dependencyRecorder')(this, config, testPath, globalConfig, load('jest-runtime/package.json').version)
+      } catch (error) {
+        process.emitWarning(`Jest dependency recorder: ${describeError(error)}`)
+      }
+    }
+    if (environment?._buildkite) return
     require('./otelEnvironment').attach(environment, { globalConfig, projectConfig: config }, { testPath })
     this._buildkiteChildren = environment?._buildkite?.children
     if (!this._buildkiteChildren) return
@@ -86,6 +94,14 @@ const extend = (Base) => class BuildkiteTestEngineRuntime extends Base {
       // object each time and cannot accept an assignment.
       const patchedExports = this._buildkiteChildren.load(modulePath, load)
       if (patchedExports !== originalExports) localModule.exports = patchedExports
+    }
+  }
+
+  teardown() {
+    try {
+      return super.teardown()
+    } finally {
+      this._buildkiteRecord?.()
     }
   }
 

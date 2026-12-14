@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Jest: [record each test file’s dependencies](README.md#jest) locally, with or without OpenTelemetry.
+
 ## 1.16.3
 
 - Require axios 1.20.0 or later. To also get follow-redirects 1.16.2 or later, update axios to 1.22.0 or later in your lockfile.

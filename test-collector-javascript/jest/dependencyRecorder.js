@@ -1,0 +1,371 @@
+const { randomUUID } = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
+const { performance } = require('node:perf_hooks')
+const { fileURLToPath } = require('node:url')
+const { promisify } = require('node:util')
+
+const { mkdirSync, writeFileSync } = fs
+let warned = false
+
+function warnOnce(error) {
+  if (warned) {
+    return
+  }
+  warned = true
+  process.emitWarning(`Jest dependency recorder: ${error?.message ?? 'recording failed'}`)
+}
+
+function pathArgument(value) {
+  if (typeof value === 'string') {
+    return value
+  }
+  if (Buffer.isBuffer(value)) {
+    return value.toString()
+  }
+  if (value?.protocol === 'file:') {
+    return fileURLToPath(value.href)
+  }
+}
+
+function instrument(original, observe) {
+  const { wrapped } = {
+    wrapped(...args) {
+      observe(...args)
+      return Reflect.apply(original, this, args)
+    },
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(original)
+  const custom = descriptors[promisify.custom]
+  if (typeof custom?.value === 'function') {
+    custom.value = custom.value === original ? wrapped : instrument(custom.value, observe)
+  }
+  if (typeof descriptors.native?.value === 'function') {
+    descriptors.native.value = instrument(descriptors.native.value, observe)
+  }
+  return Object.defineProperties(wrapped, descriptors)
+}
+
+function facade(original, methods, properties = {}) {
+  const descriptors = Object.getOwnPropertyDescriptors(original)
+  for (const [name, observe] of Object.entries(methods)) {
+    if (typeof descriptors[name]?.value === 'function') {
+      descriptors[name].value = instrument(descriptors[name].value, observe)
+    }
+  }
+  return Object.defineProperties({}, { ...descriptors, ...properties })
+}
+
+// Jest shares its resolver across files. Give this suite its own module IDs so
+// even a cached jest.mock factory goes through resolution before replacing a module.
+function trackResolution(runtime, record) {
+  const owner = runtime._resolution || runtime
+  const key = runtime._resolution ? 'resolver' : '_resolver'
+  const original = owner[key]
+  const resolver = Object.create(original)
+  resolver._moduleIDCache = new Map()
+  // Mapped factories can stop at resolveStubModuleName without calling resolveModule.
+  for (const method of ['resolveStubModuleName', 'resolveModuleFromDirIfExists']) {
+    const mapped = method === 'resolveStubModuleName'
+    const capture = (from, name, result) => {
+      // null means no mapper matched; undefined means the mapped lookup threw.
+      if (!mapped || result !== null) record(from, name, result, mapped)
+    }
+    resolver[method] = (from, name, options) => {
+      let result
+      try { return result = original[method](from, name, options) }
+      finally { capture(from, name, result) }
+    }
+    const asyncMethod = `${method}Async`
+    if (original[asyncMethod]) {
+      resolver[asyncMethod] = async (from, name, options) => {
+        let result
+        try { return result = await original[asyncMethod](from, name, options) }
+        finally { capture(from, name, result) }
+      }
+    }
+  }
+  owner[key] = resolver
+}
+
+// Jest doesn't expose failed probes. Reconstruct the paths that could win
+// before the current result, including a file taking precedence over an index.
+function candidates(directory, name, resolved, { rootDir, extensions, directories }, missing) {
+  const probe = (base) => {
+    for (const ext of ['', ...extensions]) {
+      if (base + ext === resolved) return true
+      missing(base + ext)
+    }
+    missing(path.join(base, 'package.json'))
+    for (const ext of extensions) {
+      const file = path.join(base, `index${ext}`)
+      if (file === resolved) return true
+      missing(file)
+    }
+    return false
+  }
+  if (name.startsWith('.') || path.isAbsolute(name)) {
+    return probe(path.resolve(directory, name))
+  }
+  for (const dir of directories(directory)) {
+    if (path.basename(dir) === 'node_modules') {
+      const prefix = path.isAbsolute(dir) ? dir : `${path.sep}node_modules`
+      if (resolved?.includes(prefix + path.sep)) return true
+      continue
+    }
+    let parent = directory
+    while (true) {
+      if (probe(path.resolve(parent, dir, name))) return true
+      if (path.isAbsolute(dir) || parent === rootDir || parent === path.dirname(parent)) break
+      parent = path.dirname(parent)
+    }
+  }
+}
+
+module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
+  const { rootDir } = config
+  let recorderMs = performance.now()
+  let incompleteReason
+  const recordingError = error => {
+    incompleteReason = 'recorder_error'
+    warnOnce(error)
+  }
+  const output = path.resolve(
+    rootDir,
+    process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR ?? 'tmp/jest-depmap/records',
+  )
+  const files = new Set()
+  const absent = new Set()
+  const dirs = new Set()
+  const packages = new Set()
+  const generated = new Set()
+  const generatedDirs = [output]
+  const add = (absolute, target) => {
+    if (!path.isAbsolute(absolute)) return
+    for (const dir of generatedDirs) {
+      if (absolute === dir || absolute.startsWith(dir + path.sep)) return
+    }
+    const parts = absolute.split(path.sep)
+    const modules = parts.lastIndexOf('node_modules')
+    if (modules === -1 || target === absent) {
+      target.add(absolute)
+    } else if (parts[modules + 1]) {
+      const [pkg, scoped] = parts.slice(modules + 1)
+      if (!pkg.startsWith('@')) {
+        packages.add(pkg)
+      } else if (scoped) {
+        packages.add(`${pkg}/${scoped}`)
+      }
+    }
+  }
+  const observe =
+    (fn) =>
+    (...args) => {
+      if (runtime._buildkiteChildren?.loadingCollector) return
+      const start = performance.now()
+      try {
+        fn(...args)
+      } catch (error) {
+        recordingError(error)
+      } finally {
+        recorderMs += performance.now() - start
+      }
+    }
+  const fromArgument = (value, action) => {
+    const input = pathArgument(value)
+    if (input !== undefined) {
+      action(path.resolve(input))
+    }
+  }
+  const read = value => fromArgument(value, name => {
+    if (!fs.existsSync(name)) add(name, absent)
+    else if (!generated.has(name)) add(name, files)
+  })
+  // A write can fail or append to an existing input. Only exclude new outputs.
+  const write = value => fromArgument(value, name => {
+    if (!fs.existsSync(name)) generated.add(name)
+  })
+  // Only the returned path belongs to this test, not the caller's prefix.
+  const createdDir = observe(value => fromArgument(value, name => generatedDirs.push(name)))
+  const open = (value, flags) => {
+    const writing =
+      typeof flags === 'number'
+        ? flags & (fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND)
+        : typeof flags === 'string' && /[wa]/.test(flags)
+    if (writing) {
+      write(value)
+    } else {
+      read(value)
+    }
+  }
+  const list = (value, options) => {
+    fromArgument(value, (name) => add(name, dirs))
+    if (options?.recursive) {
+      incompleteReason ??= 'recursive_directory_read'
+    }
+  }
+  const glob = (patterns, options) => {
+    const cwd = pathArgument(options?.cwd) ?? process.cwd()
+    for (const pattern of [patterns].flat()) {
+      if (typeof pattern !== 'string') {
+        continue
+      }
+      const parts = pattern.split('/')
+      const firstPattern = parts.findIndex((part) => /[*?[\]{}()!+@]/.test(part))
+      const baseEnd = firstPattern === -1 ? parts.length - 1 : firstPattern
+      add(path.resolve(cwd, parts.slice(0, baseEnd).join('/') || (pattern.startsWith('/') ? '/' : '.')), dirs)
+      // Node does not expose the directories traversed by a recursive glob.
+      if (parts.length - baseEnd > 1 || parts.includes('**')) {
+        incompleteReason ??= 'recursive_glob'
+      }
+    }
+  }
+  const markWorker = observe(() => {
+    incompleteReason ??= 'worker_threads'
+  })
+  const copy = (source, destination) => {
+    read(source)
+    write(destination)
+  }
+  const byName = (methods, observePath, ...names) => {
+    const wrapped = observe(observePath)
+    for (const name of names) {
+      methods[name] = methods[`${name}Sync`] = wrapped
+    }
+  }
+  const fsMethods = {}
+  byName(fsMethods, read, 'access', 'exists', 'lstat', 'readFile', 'readlink', 'realpath', 'stat', 'statfs', 'createReadStream')
+  byName(fsMethods, write, 'appendFile', 'createWriteStream', 'mkdir', 'writeFile')
+  byName(fsMethods, copy, 'copyFile', 'cp')
+  byName(fsMethods, open, 'open')
+  byName(fsMethods, list, 'opendir', 'readdir')
+  byName(fsMethods, glob, 'glob')
+  const childMethods = {}
+  byName(childMethods, () => { incompleteReason ??= 'child_process' }, 'exec', 'execFile', 'fork', 'spawn')
+
+  const builtins = new Map()
+  const core = runtime.coreModule || runtime
+  const method = runtime.coreModule ? 'require' : '_requireCoreModule'
+  const requireCore = core[method].bind(core)
+  core[method] = (specifier, ...args) => {
+    const name = specifier.startsWith('node:') ? specifier.slice(5) : specifier
+    if (name === 'worker_threads') markWorker()
+    if (name !== 'fs' && name !== 'fs/promises' && name !== 'child_process') {
+      return requireCore(specifier, ...args)
+    }
+    if (!builtins.has(name)) {
+      const original = requireCore(specifier, ...args)
+      const start = performance.now()
+      try {
+        if (name === 'child_process') {
+          builtins.set(name, facade(original, childMethods))
+        } else {
+          const promises = builtins.get('fs/promises') ?? facade(original.promises ?? original, fsMethods)
+          builtins.set('fs/promises', promises)
+          if (name === 'fs') {
+            const descriptor = Object.getOwnPropertyDescriptor(original, 'promises')
+            const sandbox = facade(original, fsMethods, { promises: { ...descriptor, get: () => promises } })
+            sandbox.mkdtempSync = (...args) => {
+              const dir = original.mkdtempSync(...args)
+              createdDir(dir)
+              return dir
+            }
+            builtins.set(name, sandbox)
+          }
+        }
+      } catch (error) {
+        recordingError(error)
+        builtins.set(name, original)
+      } finally {
+        recorderMs += performance.now() - start
+      }
+    }
+    return builtins.get(name)
+  }
+
+  const sources = new Set()
+  const source = observe((file) => sources.add(file))
+  // Jest 30 can serve a suite import from the collector's earlier resolution.
+  const cjs = runtime._resolution?.cjsCache
+  if (cjs) {
+    const get = cjs.get.bind(cjs)
+    cjs.get = key => {
+      const file = get(key)
+      if (file) source(file)
+      return file
+    }
+  }
+  // Observe sources before resetModules or teardown can clear either cache.
+  for (const cache of [
+    runtime.fileCache?.buffers ?? runtime._cacheFSBuffer,
+    runtime.fileCache?.strings ?? runtime._cacheFS,
+  ]) {
+    const set = cache.set.bind(cache)
+    cache.set = (file, value) => {
+      source(file)
+      return set(file, value)
+    }
+  }
+  const directories = [...config.moduleDirectories, ...(config.modulePaths || [])]
+  const search = {
+    rootDir,
+    extensions: config.moduleFileExtensions.map(ext => `.${ext}`),
+    // Jest 29 tries every module directory at each ancestor before moving up.
+    directories: jestVersion.startsWith('29.')
+      ? from => runtime._resolver.getModulePaths(from).concat(config.modulePaths || [])
+      : () => directories,
+  }
+  const mappers = config.moduleNameMapper.map(([pattern, targets]) => [new RegExp(pattern), [targets].flat()])
+  const lookups = new Set()
+  const missing = file => {
+    if (!fs.existsSync(file)) add(file, absent)
+  }
+  trackResolution(
+    runtime,
+    observe((from, name, resolved, mapped) => {
+      if (resolved) sources.add(resolved)
+      if (from.includes(`${path.sep}node_modules${path.sep}`)) return
+      const directory = mapped ? path.dirname(from) : from
+      const key = `${directory}\0${name}\0${resolved}`
+      if (lookups.has(key)) return
+      lookups.add(key)
+      if (resolved && !resolved.includes(`${path.sep}node_modules${path.sep}`)) {
+        missing(path.join(path.dirname(resolved), '__mocks__', path.basename(resolved)))
+      }
+      if (!mapped) return candidates(directory, name, resolved, search, missing)
+      for (const [pattern, targets] of mappers) {
+        const match = name.match(pattern)
+        if (!match) continue
+        for (const target of targets) {
+          const request = target.replace(/\$(\d+)/g, (_, i) => match[i] || '')
+          if (candidates(directory, request, resolved, search, missing)) break
+        }
+        break
+      }
+    }),
+  )
+
+  recorderMs = performance.now() - recorderMs
+  return observe(() => {
+    const start = performance.now()
+    for (const file of sources) add(file, files)
+    mkdirSync(output, { recursive: true })
+    const filename = path.join(output, `${process.pid}-${randomUUID()}.json`)
+    const record = {
+      version: 1,
+      framework: 'jest',
+      jest_version: jestVersion,
+      node_major: Number(process.versions.node.split('.')[0]),
+      recorder_version: 2,
+      test_file: testPath,
+      partial: Boolean(globalConfig?.testNamePattern),
+      absent: [...absent].sort(),
+      files: [...files].sort(),
+      dirs: [...dirs].sort(),
+      packages: [...packages].sort(),
+      incomplete_receipt_reason: incompleteReason,
+      recorder_ms: recorderMs + performance.now() - start,
+    }
+    writeFileSync(filename, JSON.stringify(record))
+  })
+}
