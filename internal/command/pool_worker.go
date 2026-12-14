@@ -631,6 +631,7 @@ func (s *poolSource) executeLease(ctx context.Context, client poolScheduler, poo
 	s.current = lease
 	s.dispatched = false
 	s.undispatchable = false
+	lease.ExpiresAt = lease.expires
 	s.mu.Unlock()
 	prefetch := &leasePrefetch{}
 	// Deferred first so it runs after the current lease is accounted.

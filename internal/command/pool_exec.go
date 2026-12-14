@@ -306,7 +306,9 @@ func poolWork(ctx context.Context, cfg *config.Config, files string, retries int
 			return err
 		}
 		if ok && response.Lease != nil {
-			retry.granted = &response
+			// No runner owns the lease until the first one connects.
+			startup := &poolSource{leaseLog: leaseLog}
+			retry.granted = startup.track(client, pool.ID, *response.Lease, response.Pool.State)
 			pool.State = response.Pool.State
 		}
 	}
@@ -359,7 +361,7 @@ type jobRetryScheduler struct {
 	*api.Client
 	mu sync.Mutex
 	// granted is a retry lease acquired before the runner started.
-	granted *api.LeaseResponse
+	granted *poolLease
 	// originalRun is set while the original run was last found active.
 	originalRun bool
 	// unavailable is set when the server or pool can't lease job retries.
@@ -373,8 +375,15 @@ func (r *jobRetryScheduler) AcquireLease(ctx context.Context, poolID string) (ap
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.granted != nil {
-		response := *r.granted
+		lease := r.granted
 		r.granted = nil
+		lease.stop()
+		if !lease.owned || !time.Now().Before(lease.expires) {
+			return api.LeaseResponse{}, errors.New("lost retry lease during runner startup")
+		}
+		lease.ExpiresAt = lease.expires
+		response := api.LeaseResponse{Lease: &lease.Lease}
+		response.Pool.ID, response.Pool.State = poolID, lease.state
 		return response, nil
 	}
 	if response, ok, err := r.acquireRetryLocked(ctx, poolID); ok || err != nil {
@@ -406,10 +415,14 @@ func (r *jobRetryScheduler) releaseGranted(poolID string) {
 	if granted == nil {
 		return
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), granted.Lease.ExpiresAt)
+	granted.stop()
+	if !granted.owned {
+		return
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), granted.expires)
 	defer cancel()
-	if err := r.ReleaseLease(ctx, poolID, granted.Lease.ID); err != nil {
-		leaseLog.Printf("Failed to release unused retry lease %s: %v", granted.Lease.ID, err)
+	if err := r.ReleaseLease(ctx, poolID, granted.ID); err != nil {
+		leaseLog.Printf("Failed to release unused retry lease %s: %v", granted.ID, err)
 	}
 }
 

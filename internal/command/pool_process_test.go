@@ -427,6 +427,7 @@ func TestPoolExecRetriedJobRecordsRetryAttempts(t *testing.T) {
 				fmt.Fprintf(w, `{"lease":{"id":%q,"expires_at":%q,"attempts":[{"id":"attempt-%d","selector_type":"test_plan_test_case_v1","selector":{"format":"file","path":"a"}}]},"pool":{"id":"existing","state":%q}}`, key, time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), leases, state)
 			}
 			granted, jobChecks := 0, 0
+			originalCompleted := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				base := "/v2/organizations/org/test-scheduler/pools/existing"
 				switch {
@@ -453,6 +454,13 @@ func TestPoolExecRetriedJobRecordsRetryAttempts(t *testing.T) {
 						lease(w, r, "lease")
 						return
 					}
+					// Prefetch runs alongside completion. The pool can't report
+					// consumed until the original attempt has completed.
+					select {
+					case <-originalCompleted:
+					case <-r.Context().Done():
+						return
+					}
 					originalRunOver = true
 					record("lease none")
 					fmt.Fprint(w, `{"lease":null,"pool":{"id":"existing","state":"consumed"}}`)
@@ -470,6 +478,9 @@ func TestPoolExecRetriedJobRecordsRetryAttempts(t *testing.T) {
 					}
 					attempt := body.Leases[0].Attempts[0]
 					record(fmt.Sprintf("complete %s %s", strings.TrimPrefix(attempt.AttemptID, "attempt-"), attempt.Result))
+					if tc.poolState == "consuming" && attempt.AttemptID == "attempt-1" {
+						close(originalCompleted)
+					}
 					fmt.Fprint(w, `{"leases":[]}`)
 				case r.Method == http.MethodGet && r.URL.Path == base+"/jobs/job":
 					response := tc.jobChecks[min(jobChecks, len(tc.jobChecks)-1)]
