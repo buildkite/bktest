@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Recover work from lost pool workers sooner by reducing the default lease lifetime from ten minutes to three. [Configure the lifetime](./docs/pool-run.md#choose-a-lease-lifetime) if workers need more time to recover from network interruptions.
 - Add `bktest pool run --runner-count` to run several pytest persistent runners in one job, such as one per CPU, each leasing its own tests. See [Use several CPUs in one job](./docs/pytest.md#use-several-cpus-in-one-job).
 
 ## 3.8.1 - 2026-12-09

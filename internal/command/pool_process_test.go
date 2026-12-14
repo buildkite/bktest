@@ -410,7 +410,7 @@ func TestPoolExecRetriedJobRecordsRetryAttempts(t *testing.T) {
 			record := func(r string) { mu.Lock(); requests = append(requests, r); mu.Unlock() }
 			lease := func(w http.ResponseWriter, r *http.Request, kind string) {
 				var body map[string]int
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["lease_ttl_seconds"] != 600 || len(body) != 1 {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["lease_ttl_seconds"] != 180 || len(body) != 1 {
 					t.Errorf("lease body=%v err=%v", body, err)
 				}
 				key := r.Header.Get("Idempotency-Key")

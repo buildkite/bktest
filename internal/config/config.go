@@ -73,6 +73,7 @@ type Config struct {
 	PoolFallback         bool   `json:"-"`
 	PoolKey              string `json:"-"`
 	PoolLeaseMaxAttempts int    `json:"-"`
+	PoolLeaseTTLSeconds  int    `json:"-"`
 	PoolRetryCount       int    `json:"-"`
 	// RunnerCount is how many persistent runners pool run starts in this job.
 	RunnerCount int `json:"-"`
@@ -154,8 +155,10 @@ type Config struct {
 	errs InvalidConfigError
 }
 
+const DefaultPoolLeaseTTLSeconds = 180
+
 func New() Config {
-	return Config{errs: InvalidConfigError{}, RunnerCount: 1}
+	return Config{errs: InvalidConfigError{}, RunnerCount: 1, PoolLeaseTTLSeconds: DefaultPoolLeaseTTLSeconds}
 }
 
 // ShouldCollectGitMetadata reports whether git metadata should be

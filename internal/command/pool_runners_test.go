@@ -103,6 +103,23 @@ func TestRunnerSchedulerRenewsTheJobsLeasesTogether(t *testing.T) {
 	})
 }
 
+func TestRunnerSchedulerRenewsShortLeasesBeforeExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeBatchScheduler{}
+		r := newRunnerScheduler(f)
+		acquireLeases(t, r, f, "a", "b")
+		// Another runner renewed both leases for 30 seconds.
+		r.leases["b"] = sharedHeartbeat{api.LeaseHeartbeat{ExpiresAt: time.Now().Add(30 * time.Second)}, time.Now()}
+		time.Sleep(10 * time.Second)
+		if _, err := r.HeartbeatLease(context.Background(), "pool", "b"); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.recorded(); !slices.Equal(got, []string{"heartbeats a,b"}) {
+			t.Fatalf("expected a fresh batch renewal, got %q", got)
+		}
+	})
+}
+
 func TestRunnerSchedulerRenewsAloneWhenASharedHeartbeatFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		lost := &api.LeaseHTTPError{Status: 404}

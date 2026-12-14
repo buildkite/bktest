@@ -114,7 +114,7 @@ const (
 	// N and stay under the Scheduler's per-job empty lease quota.
 	sharedEmptyLeaseTTL = 6 * time.Second
 	// sharedHeartbeatTTL is how long a lease's renewal from another lease's
-	// heartbeat stands in for its own. Workers heartbeat about every minute.
+	// heartbeat stands in for its own, capped further for short leases.
 	sharedHeartbeatTTL = 45 * time.Second
 )
 
@@ -186,7 +186,9 @@ func (r *runnerScheduler) HeartbeatLease(ctx context.Context, poolID, leaseID st
 	cached, shared := r.leases[leaseID]
 	var ids []string
 	if shared && r.heartbeats != nil {
-		if time.Since(cached.at) < sharedHeartbeatTTL && (cached.PoolConsumed || time.Now().Before(cached.ExpiresAt)) {
+		// Stop reusing a renewal before the next heartbeat, due one third of the way to expiry.
+		age := time.Since(cached.at)
+		if age < sharedHeartbeatTTL && (cached.PoolConsumed || age < cached.ExpiresAt.Sub(cached.at)/4) {
 			r.mu.Unlock()
 			return cached.LeaseHeartbeat, nil
 		}
@@ -271,6 +273,7 @@ func poolWork(ctx context.Context, cfg *config.Config, files string, retries int
 	}
 	client := api.NewClient(api.ClientConfig{
 		ServerBaseURL: cfg.ServerBaseURL, SchedulerBaseURL: cfg.SchedulerBaseURL,
+		LeaseTTLSeconds:  cfg.PoolLeaseTTLSeconds,
 		OrganizationSlug: cfg.OrganizationSlug, TokenProvider: refreshingPoolToken(cfg.AccessToken, mint, cfg.OIDCLifetime),
 	})
 	pool, err := ResolvePool(ctx, cfg, files, client, true)
