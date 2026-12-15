@@ -1,0 +1,23 @@
+# Canonical path -> legacy path. A trailing slash includes a complete subtree.
+go.mod	go.mod
+go.sum	go.sum
+cmd/bktest/	./
+CHANGELOG.md	CHANGELOG.md
+LICENSE.txt	LICENSE.txt
+docs/commit-metadata-backfill.md	docs/commit-metadata-backfill.md
+docs/cucumber.md	docs/cucumber.md
+docs/custom-test-runner.md	docs/custom-test-runner.md
+docs/cypress.md	docs/cypress.md
+docs/gotest.md	docs/gotest.md
+docs/jest.md	docs/jest.md
+docs/manual-metadata-overrides.md	docs/manual-metadata-overrides.md
+docs/migrating-to-v3.md	docs/migrating-to-v3.md
+docs/playwright.md	docs/playwright.md
+docs/pool-consume.md	docs/pool-consume.md
+docs/pool-exec.md	docs/pool-exec.md
+docs/pool-run.md	docs/pool-run.md
+docs/pytest.md	docs/pytest.md
+docs/rspec.md	docs/rspec.md
+docs/vitest.md	docs/vitest.md
+internal/	internal/
+util/supported_features/	util/supported_features/

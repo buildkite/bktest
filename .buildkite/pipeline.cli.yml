@@ -40,6 +40,15 @@ steps:
         os: [darwin, linux, windows]
         arch: [amd64, arm64]
 
+  - label: ":go: Verify the legacy CLI export"
+    if_changed: "{cmd/**,internal/**,go.mod,go.sum,util/supported_features/**,docs/**,CHANGELOG.md,LICENSE.txt,packaging/cli/**,.buildkite/pipeline.yml,.buildkite/pipeline.cli.yml,.buildkite/cli/**}"
+    command: python3 -B packaging/cli/sync_legacy.py check
+    plugins:
+      - docker-compose#v5.12.1:
+          config: .buildkite/cli/docker-compose.yml
+          cli-version: 2
+          run: stage
+
   - label: ":package: CLI release guard tests"
     if_changed: "{packaging/**,.buildkite/pipeline.yml,.buildkite/pipeline.release.yml,.buildkite/pipeline.cli*.yml,.buildkite/cli/**}"
     command: python3 -B -m unittest discover -s packaging/cli -v
