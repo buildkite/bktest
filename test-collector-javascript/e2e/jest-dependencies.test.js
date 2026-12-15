@@ -49,8 +49,10 @@ test('records sandbox inputs separately for each Jest file, including cached and
       '[slug].js': 'module.exports = 5',
       '../shared.txt': 'shared',
       'node_modules/@scope/pkg/index.js': 'module.exports = 42',
+      'node_modules/@scope/pkg/auto.js': 'module.exports = () => 7',
       'src/load.js': `module.exports = require('@scope/pkg')`,
       'inputs.test.js': `
+        jest.mock('@scope/pkg/auto')
         jest.mock('./manual')
         jest.mock('alias', () => 3)
         test('inputs', () => {
@@ -60,8 +62,10 @@ test('records sandbox inputs separately for each Jest file, including cached and
           expect(require('local/local')).toBe(2)
           expect(require('./[slug]')).toBe(5)
           expect(require('./manual')).toBe(7)
+          expect(require('@scope/pkg/auto')()).toBeUndefined()
           expect(require('alias')).toBe(3)
           jest.isolateModules(() => expect(require('./src/load')).toBe(42))
+          expect(require('./node_modules/@scope/pkg')).toBe(42)
           jest.resetModules()
           const fs = require('node:fs')
           expect(fs.promises).toBe(require('fs/promises'))
@@ -108,8 +112,9 @@ test('records sandbox inputs separately for each Jest file, including cached and
       expect(record).toMatchObject({
         test_runner: 'jest', jest_version: version, partial: false,
         files: expect.arrayContaining([record.test_file, full('setup.js'), full('factory.js'), full('second/shared/index.js')]),
-        globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('**/__mocks__/**')]),
+        globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('__mocks__/factory{,.*}')]),
       })
+      expect(record.globs).not.toContain(glob('**/__mocks__/**'))
       expect(record).not.toHaveProperty('absent')
       expect(record).not.toHaveProperty('always_run')
       expect(record).not.toHaveProperty('packages')
@@ -120,6 +125,9 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(byTest('recursive').incomplete_reason).toBe('recursive_directory_read')
     expect(byTest('error').incomplete_reason).toBe('recorder_error')
     const inputs = byTest('inputs')
+    const packageMock = glob('**/__mocks__/@scope/pkg/auto{.*,/index.*}')
+    expect(inputs.globs).toContain(packageMock)
+    expect(byTest('child').globs).not.toContain(packageMock)
     expect(inputs.files).toEqual(expect.arrayContaining([
       full('library/package.json'), full('library/entry.js'), full('__snapshots__/inputs.test.js.snap'),
     ]))
@@ -131,6 +139,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
     if (fs.globSync) expect(inputs.globs).toContain(glob('*.json'))
     expect(inputs.files).toContain(full('optional'))
     expect(inputs.files).toContain(full('node_modules/@scope/pkg/optional.json'))
+    expect(inputs.globs).toContain(lookup('node_modules/@scope/pkg'))
     const scratch = fs.readdirSync(repo).find(name => name.startsWith('scratch-'))
     expect(inputs.files).not.toContain(path.join(repo, scratch, 'missing'))
     expect(inputs.files).toContain(path.join(repo, scratch + '-sibling'))

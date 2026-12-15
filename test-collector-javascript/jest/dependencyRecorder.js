@@ -58,12 +58,15 @@ function facade(original, methods, properties = {}) {
 
 // Jest shares its resolver across files. Give this suite its own module IDs so
 // even a cached jest.mock factory goes through resolution before replacing a module.
-function trackResolution(runtime, record) {
+function trackResolution(runtime, record, recordMock) {
   const owner = runtime._resolution || runtime
   const key = runtime._resolution ? 'resolver' : '_resolver'
   const original = owner[key]
   const resolver = Object.create(original)
   resolver._moduleIDCache = new Map()
+  for (const method of ['getMockModule', 'getMockModuleAsync']) {
+    resolver[method] = instrument(original[method], recordMock)
+  }
   // Mapped factories can stop at resolveStubModuleName without calling resolveModule.
   for (const method of ['resolveStubModuleName', 'resolveModuleFromDirIfExists']) {
     const mapped = method === 'resolveStubModuleName'
@@ -142,13 +145,13 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
     if (installed(file) && (target !== files || fs.existsSync(file))) return
     target.add(file)
   }
+  // Escape literal names like [slug] before appending bktest glob syntax.
+  const literal = name => name.split(path.sep).join('/').replace(/[\\*?\[\]{}~]/g, '\\$&')
   const addGlob = (base, suffix) => {
-    if (!isInput(base) || installed(base)) return
-    // Escape literal names like [slug] before appending bktest glob syntax.
-    const literal = base.split(path.sep).join('/').replace(/[\\*?\[\]{}~]/g, '\\$&')
-    globs.add(literal + suffix)
+    // An explicit relative import can probe inside node_modules.
+    if (!isInput(base)) return
+    globs.add(literal(base) + suffix)
   }
-  for (const root of config.roots) addGlob(root, '/**/__mocks__/**')
   const observe =
     (fn) =>
     (...args) => {
@@ -330,6 +333,12 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
         break
       }
     }),
+    observe((from, name) => {
+      if (!name || name.startsWith('.') || path.isAbsolute(name)) return
+      // Jest indexes named mocks under any root by name or name/index.
+      const mock = literal(name.replace(/^node:/, ''))
+      for (const root of config.roots) addGlob(root, `/**/__mocks__/${mock}{.*,/index.*}`)
+    }),
   )
 
   recorderMs = performance.now() - recorderMs
@@ -345,9 +354,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
       files.add(file)
       const { dir, name } = path.parse(file)
       addGlob(path.join(dir, name), '{,.*}')
-      if (!config.roots.some(root => file.startsWith(root + path.sep))) {
-        addGlob(path.join(dir, '__mocks__', name), '{,.*}')
-      }
+      addGlob(path.join(dir, '__mocks__', name), '{,.*}')
     }
     mkdirSync(output, { recursive: true })
     const filename = path.join(output, `${process.pid}-${randomUUID()}.json`)
