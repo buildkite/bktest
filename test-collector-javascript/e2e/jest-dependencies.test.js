@@ -11,6 +11,8 @@ test('records sandbox inputs separately for each Jest file, including cached and
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jest-dependencies-')))
   const cwd = path.join(repo, 'project')
   const full = name => path.resolve(cwd, name)
+  const glob = name => full(name).split(path.sep).join('/')
+  const lookup = name => glob(`${name}{,.*,/package.json,/index,/index.*}`)
   const output = path.join(cwd, 'records')
   const config = {
     rootDir: cwd,
@@ -44,6 +46,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
       'data.json': '42',
       'library/package.json': '{"main":"entry.js"}',
       'library/entry.js': 'module.exports = 123',
+      '[slug].js': 'module.exports = 5',
       '../shared.txt': 'shared',
       'node_modules/@scope/pkg/index.js': 'module.exports = 42',
       'src/load.js': `module.exports = require('@scope/pkg')`,
@@ -55,6 +58,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
         })
         test('filesystem', async () => {
           expect(require('local/local')).toBe(2)
+          expect(require('./[slug]')).toBe(5)
           expect(require('./manual')).toBe(7)
           expect(require('alias')).toBe(3)
           jest.isolateModules(() => expect(require('./src/load')).toBe(42))
@@ -68,6 +72,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
           expect(fs.readFileSync('../shared.txt', 'utf8')).toBe('shared')
           expect(() => require('./missing')).toThrow()
           expect(fs.readdirSync('.')).toContain('data.json')
+          if (fs.globSync) expect(fs.globSync('*.json')).toContain('data.json')
           fs.writeFileSync('generated', 'text')
           expect(fs.readFileSync('generated', 'utf8')).toBe('text')
           const dir = fs.mkdtempSync('../scratch-')
@@ -103,8 +108,9 @@ test('records sandbox inputs separately for each Jest file, including cached and
       expect(record).toMatchObject({
         test_runner: 'jest', jest_version: version, partial: false,
         files: expect.arrayContaining([record.test_file, full('setup.js'), full('factory.js'), full('second/shared/index.js')]),
-        absent: expect.arrayContaining([full('first/shared.js'), full('second/shared.js')]),
+        globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('**/__mocks__/**')]),
       })
+      expect(record).not.toHaveProperty('absent')
       expect(record).not.toHaveProperty('always_run')
       expect(record).not.toHaveProperty('packages')
     }
@@ -120,12 +126,15 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(inputs.incomplete_reason).toBeNull()
     expect(inputs.files).toEqual(expect.arrayContaining(['manual.js', '__mocks__/manual.js', 'mapped.js', 'data.json', '../shared.txt'].map(full)))
     expect(inputs.files).not.toContain(full('generated'))
-    expect(inputs.absent).toEqual(expect.arrayContaining([full('optional'), full('missing.js'), full('first/local.js')]))
-    expect(inputs.absent).toContain(full('node_modules/@scope/pkg/optional.json'))
+    expect(inputs.globs).toEqual(expect.arrayContaining([lookup('missing'), lookup('first/local'), glob('second/local{,.*}')]))
+    expect(inputs.globs).toContain(`${glob('.')}/\\[slug\\]{,.*}`)
+    if (fs.globSync) expect(inputs.globs).toContain(glob('*.json'))
+    expect(inputs.files).toContain(full('optional'))
+    expect(inputs.files).toContain(full('node_modules/@scope/pkg/optional.json'))
     const scratch = fs.readdirSync(repo).find(name => name.startsWith('scratch-'))
-    expect(inputs.absent).not.toContain(path.join(repo, scratch, 'missing'))
-    expect(inputs.absent).toContain(path.join(repo, scratch + '-sibling'))
-    if (version.startsWith('29.')) expect(inputs.absent).toContain(full('src/lib/@scope/pkg.js'))
+    expect(inputs.files).not.toContain(path.join(repo, scratch, 'missing'))
+    expect(inputs.files).toContain(path.join(repo, scratch + '-sibling'))
+    if (version.startsWith('29.')) expect(inputs.globs).toContain(lookup('src/lib/@scope/pkg'))
     expect(inputs.dirs).toEqual([cwd])
     expect(inputs.files).not.toContain(full('node_modules/@scope/pkg/index.js'))
 

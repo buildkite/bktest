@@ -88,22 +88,16 @@ function trackResolution(runtime, record) {
   owner[key] = resolver
 }
 
-// Jest doesn't expose failed probes. Reconstruct the paths that could win
-// before the current result, including a file taking precedence over an index.
-function candidates(directory, name, resolved, { rootDir, extensions, directories, read }, missing) {
+// Keep earlier search locations, but let one glob cover all extensions,
+// including a file without an extension that would win over a directory.
+function candidates(directory, name, resolved, { rootDir, directories, read, addGlob }) {
   const probe = (base) => {
-    for (const ext of ['', ...extensions]) {
-      if (base + ext === resolved) return true
-      missing(base + ext)
-    }
-    // A directory's main entry can change without changing the loaded file.
+    // The resolved file already gets a sibling glob at teardown.
+    if (resolved === base || (resolved && resolved === base + path.extname(resolved))) return true
+    addGlob(base, '{,.*,/package.json,/index,/index.*}')
+    if (!resolved?.startsWith(base + path.sep)) return false
     read(path.join(base, 'package.json'))
-    for (const ext of extensions) {
-      const file = path.join(base, `index${ext}`)
-      if (file === resolved) return true
-      missing(file)
-    }
-    return false
+    return resolved === path.join(base, 'index' + path.extname(resolved))
   }
   if (name.startsWith('.') || path.isAbsolute(name)) {
     return probe(path.resolve(directory, name))
@@ -136,18 +130,25 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
     process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR ?? 'tmp/jest-depmap/records',
   )
   const files = new Set()
-  const absent = new Set()
+  const globs = new Set()
   const dirs = new Set()
   const generated = new Set()
   const generatedDirs = [output]
-  const add = (absolute, target) => {
-    if (!path.isAbsolute(absolute)) return
-    for (const dir of generatedDirs) {
-      if (absolute === dir || absolute.startsWith(dir + path.sep)) return
-    }
-    if (target !== absent && absolute.split(path.sep).includes('node_modules')) return
-    target.add(absolute)
+  const isInput = file => path.isAbsolute(file) && !generatedDirs.some(dir => file === dir || file.startsWith(dir + path.sep))
+  const installed = file => file.split(path.sep).includes('node_modules')
+  const add = (file, target) => {
+    if (!isInput(file)) return
+    // Keep explicit lookups for missing package files, but not installed contents.
+    if (installed(file) && (target !== files || fs.existsSync(file))) return
+    target.add(file)
   }
+  const addGlob = (base, suffix) => {
+    if (!isInput(base) || installed(base)) return
+    // Escape literal names like [slug] before appending bktest glob syntax.
+    const literal = base.split(path.sep).join('/').replace(/[\\*?\[\]{}~]/g, '\\$&')
+    globs.add(literal + suffix)
+  }
+  for (const root of config.roots) addGlob(root, '/**/__mocks__/**')
   const observe =
     (fn) =>
     (...args) => {
@@ -168,8 +169,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
     }
   }
   const read = value => fromArgument(value, name => {
-    if (!fs.existsSync(name)) add(name, absent)
-    else if (!generated.has(name)) add(name, files)
+    if (!generated.has(name)) add(name, files)
   })
   // A write can fail or append to an existing input. Only exclude new outputs.
   const write = value => fromArgument(value, name => {
@@ -203,7 +203,9 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
       const parts = pattern.split('/')
       const firstPattern = parts.findIndex((part) => /[*?[\]{}()!+@]/.test(part))
       const baseEnd = firstPattern === -1 ? parts.length - 1 : firstPattern
-      add(path.resolve(cwd, parts.slice(0, baseEnd).join('/') || (pattern.startsWith('/') ? '/' : '.')), dirs)
+      const base = path.resolve(cwd, parts.slice(0, baseEnd).join('/') || (pattern.startsWith('/') ? '/' : '.'))
+      addGlob(base, '/' + parts.slice(baseEnd).join('/'))
+      add(base, dirs)
       // Node does not expose the directories traversed by a recursive glob.
       if (parts.length - baseEnd > 1 || parts.includes('**')) {
         incompleteReason ??= 'recursive_glob'
@@ -300,7 +302,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   const search = {
     rootDir,
     read,
-    extensions: config.moduleFileExtensions.map(ext => `.${ext}`),
+    addGlob,
     // Jest 29 tries every module directory at each ancestor before moving up.
     directories: jestVersion.startsWith('29.')
       ? from => runtime._resolver.getModulePaths(from).concat(config.modulePaths || [])
@@ -308,9 +310,6 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   }
   const mappers = config.moduleNameMapper.map(([pattern, targets]) => [new RegExp(pattern), [targets].flat()])
   const lookups = new Set()
-  const missing = file => {
-    if (!fs.existsSync(file)) add(file, absent)
-  }
   trackResolution(
     runtime,
     observe((from, name, resolved, mapped) => {
@@ -320,16 +319,13 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
       const key = `${directory}\0${name}\0${resolved}`
       if (lookups.has(key)) return
       lookups.add(key)
-      if (resolved && !resolved.includes(`${path.sep}node_modules${path.sep}`)) {
-        missing(path.join(path.dirname(resolved), '__mocks__', path.basename(resolved)))
-      }
-      if (!mapped) return candidates(directory, name, resolved, search, missing)
+      if (!mapped) return candidates(directory, name, resolved, search)
       for (const [pattern, targets] of mappers) {
         const match = name.match(pattern)
         if (!match) continue
         for (const target of targets) {
           const request = target.replace(/\$(\d+)/g, (_, i) => match[i] || '')
-          if (candidates(directory, request, resolved, search, missing)) break
+          if (candidates(directory, request, resolved, search)) break
         }
         break
       }
@@ -344,7 +340,15 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
     const snapshotPath = snapshot?.snapshotPath ?? snapshot?._snapshotPath
     if (snapshotPath) read(snapshotPath)
     else incompleteReason ??= 'recorder_error'
-    for (const file of sources) add(file, files)
+    for (const file of sources) {
+      if (!isInput(file) || installed(file)) continue
+      files.add(file)
+      const { dir, name } = path.parse(file)
+      addGlob(path.join(dir, name), '{,.*}')
+      if (!config.roots.some(root => file.startsWith(root + path.sep))) {
+        addGlob(path.join(dir, '__mocks__', name), '{,.*}')
+      }
+    }
     mkdirSync(output, { recursive: true })
     const filename = path.join(output, `${process.pid}-${randomUUID()}.json`)
     const record = {
@@ -355,7 +359,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
       recorder_version: 2,
       test_file: testPath,
       partial: Boolean(globalConfig?.testNamePattern),
-      absent: [...absent].sort(),
+      globs: [...globs].sort(),
       files: [...files].sort(),
       dirs: [...dirs].sort(),
       incomplete_reason: incompleteReason,
