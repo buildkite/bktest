@@ -6,6 +6,17 @@ publishes the same files under both names, `bktest` and `bktec`. The only
 things you do by hand are merging two PRs and unblocking the build after each.
 Unblocking needs the `test-engine` Buildkite team.
 
+## Check the legacy Go module
+
+`packaging/cli/legacy-manifest` maps CLI files into `test-engine-client`.
+New packages under `internal/` are included automatically. Update the manifest
+when moving CLI files outside those directories. Keep collectors and repository
+configuration out of the export.
+
+CI runs `python3 -B packaging/cli/sync_legacy.py check` against the committed
+`HEAD`. It fetches the same pinned export tool as the release, then tests,
+installs and runs the generated module without publishing it.
+
 ## Release candidate
 
 1. Push the tag on the reviewed `main` commit:
