@@ -54,10 +54,31 @@ merging anything.
 
 ## When a job fails
 
-Retry the failed job in the same build. Each publisher checks what already
-exists and uploads only what's missing, so a retry is safe. Don't rebuild,
-move a tag, or push a new tag to recover. If a retry keeps failing, check the
-job log before changing anything by hand. Tags and published versions are
-immutable. If you need to run `publish.py` manually, use the scripts and
-changelog from the original release commit so the expected notes and
-provenance match the published release.
+**Try to finish the same version in the original build first.** Retry the
+failed job rather than rebuilding. Each publisher checks what already exists
+and uploads only what's missing. If the retry fails, check the job log to see
+whether recovery requires a different commit.
+
+Once either repository has published a release or any distribution is available,
+keep the tag and artifacts immutable, even if the build failed before promoting
+Latest. If you need to run `publish.py` manually, use the scripts and changelog
+from the original release commit. If the published contents need to change,
+use a new patch version or RC number.
+
+### Recover the same version before publication
+
+If the fix requires a new commit, a maintainer may approve reusing the CLI tag
+only before publication. For example, the legacy sync PR might fail to compile
+because the export omitted a Go package.
+
+1. Confirm that `test-engine-client` has no matching tag, neither repository
+   has published a GitHub release or prerelease, and no artifacts reached any
+   distribution channel. Check the destinations, not just the build status.
+2. Check for downloads or cached copies of `github.com/buildkite/bktest/v3`
+   at that version. Use the [Go proxy's `/cached-only` endpoint and public index](https://proxy.golang.org/)
+   (`include=all`) so the check itself won't fetch the tag. A cache miss can't
+   rule out direct downloads or private mirrors. If the version has been used
+   or cached, or you can't establish whether it's safe to reuse, don't move it.
+3. With maintainer approval, stop the original build, close any superseded
+   sync PR, and push the same tag on the reviewed `main` commit containing the
+   fix. Confirm the new tag build uses that commit before continuing.
