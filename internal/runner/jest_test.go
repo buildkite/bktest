@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/buildkite/bktest/v3/internal/runners/jest"
 	"github.com/google/go-cmp/cmp"
 	"github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
@@ -49,7 +50,7 @@ func TestNewJest(t *testing.T) {
 
 	for _, c := range cases {
 		got := NewJest(c.input)
-		if diff := cmp.Diff(got.RunnerConfig, c.want, cmp.AllowUnexported(RunnerConfig{})); diff != "" {
+		if diff := cmp.Diff(got.info.Config, c.want); diff != "" {
 			t.Errorf("NewJest(%v) diff (-got +want):\n%s", c.input, diff)
 		}
 	}
@@ -64,7 +65,7 @@ func TestJestRun(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -96,7 +97,7 @@ func TestJestRun_Retry(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -124,7 +125,7 @@ func TestJestRun_Retry_WithTestFilePattern(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -152,7 +153,7 @@ func TestJestRun_TestFailed(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -190,7 +191,7 @@ func TestJestRun_TestSkipped(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -227,7 +228,7 @@ func TestJestRun_RuntimeError(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -271,7 +272,7 @@ func TestJestRun_TestTimeoutWithRetry(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{
@@ -306,7 +307,7 @@ func TestJestRun_CommandFailed(t *testing.T) {
 	})
 
 	t.Cleanup(func() {
-		os.Remove(jest.ResultPath)
+		os.Remove(jest.ResultFilePath())
 	})
 
 	testCases := []plan.TestCase{}
@@ -710,7 +711,7 @@ func TestOmitNotRunJestTests(t *testing.T) {
 		{"name":"/app/broken.test.js","status":"failed","message":"Cannot find module","assertionResults":[]}
 	]}`
 
-	got, err := OmitNotRunJestTests([]byte(report))
+	got, err := jest.OmitNotRunTests([]byte(report))
 	if err != nil {
 		t.Fatal(err)
 	}
