@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Jest: [record each test file’s dependencies](README.md#jest) locally, with or without OpenTelemetry.
+- Jest: add experimental [dependency recording](README.md#jest), disabled by default. Recording stays local and does not enable dependency-based test selection.
 
 ## 1.16.3
 

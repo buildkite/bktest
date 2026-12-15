@@ -25,6 +25,9 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 
 ## Record dependencies
 
+> [!WARNING]
+> Dependency recording is experimental and disabled by default. The record format may change. Enabling it writes local records only; it does not upload dependencies or enable dependency-based test selection.
+
 Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
 For `npx jest` and `jest`, bktest supplies the collector runtime unless any project already sets a runtime. For wrappers such as `yarn test`, set `runtime: 'buildkite-test-collector/jest/runtime'` in Jest's configuration. To keep a custom runtime, export `require('buildkite-test-collector/jest/runtime').extend(MyRuntime)` from your runtime module.
