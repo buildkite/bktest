@@ -141,8 +141,9 @@ type Example struct {
 
 // Report is the structure of Jest's JSON report.
 type Report struct {
-	NumFailedTests int
-	TestResults    []struct {
+	NumRuntimeErrorTestSuites int
+	NumFailedTests            int
+	TestResults               []struct {
 		AssertionResults []Example
 		FileName         string `json:"name"`
 		Status           string

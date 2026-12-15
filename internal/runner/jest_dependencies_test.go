@@ -1,0 +1,93 @@
+package runner
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestJestDependencyReceipts(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
+	require.NoError(t, os.WriteFile("run.js", []byte(`
+const fs = require('fs'), path = require('path')
+const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
+fs.mkdirSync(dir, {recursive: true})
+const retry = process.argv[3] === '--testNamePattern'
+const input = path.resolve(retry ? 'second' : 'first')
+const testResults = []
+function run(file, status, options = {}) {
+  const name = path.resolve(file + '.js')
+  testResults.push({name, status, assertionResults: file === 'error' ? [] : [
+    {title: 'example', status}, {title: 'other', status: retry ? 'pending' : 'passed'}
+  ]})
+  const record = {version: 1, test_runner: 'jest', test_runner_version: '29.7.0',
+    recorder_version: '2', runtime_version: '22.0.0', test_file: name, partial_run: retry,
+    files: [name, input], dirs: [input], globs: [input + '/*'], recorder_ms: 1.5,
+    incomplete_reason: null, ...options}
+  const output = file === 'missing' && retry ? path.dirname(dir) : dir
+  fs.writeFileSync(path.join(output, testResults.length + '.json'), JSON.stringify(record))
+}
+run('a/same', retry ? 'passed' : 'failed')
+run('missing', retry ? 'passed' : 'failed')
+run('missed', retry ? 'pending' : 'failed')
+run('incomplete', retry ? 'passed' : 'failed', {incomplete_reason: retry ? 'worker_thread' : 'child_process'})
+run('unscheduled', 'passed')
+if (process.env.EXTRA_RECORD) fs.writeFileSync(path.join(dir, 'extra.json'), process.env.EXTRA_RECORD)
+if (!retry) {
+  run('b/same', 'passed', {partial_run: true})
+  run('invalid', 'passed', {files: [input]})
+  run('absent', 'passed', {partial_run: undefined})
+  run('error', 'failed')
+}
+fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
+`), 0600))
+	j, err := newBuiltin("jest", RunnerConfig{
+		TestCommand:      "node run.js {{resultPath}} {{testExamples}}",
+		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}}",
+		ResultPath:       "result.json",
+	})
+	require.NoError(t, err)
+	cases := []plan.TestCase{
+		{Format: plan.TestCaseFormatSelector, Value: "./a/same.js"}, {Path: "missed.js"},
+		{Path: "b/same.js"}, {Path: "missing.js"}, {Path: "incomplete.js"},
+		{Path: "invalid.js"}, {Path: "absent.js"}, {Path: "error.js"}, {Path: "unreported.js"},
+	}
+	r := NewRunResult(nil)
+	root, err := os.Getwd()
+	require.NoError(t, err)
+	a := filepath.Join(root, "a/same.js")
+	require.NoError(t, j.Run(r, cases, false))
+	require.Len(t, r.Dependencies, len(cases))
+	require.Equal(t, TestStatusFailed, r.Dependencies[a].Result)
+	require.NoError(t, j.Run(r, r.FailedTests(), true))
+	require.Len(t, r.Dependencies, len(cases))
+	d := r.Dependencies[a]
+	assert.Equal(t, "./a/same.js", d.Selector)
+	assert.Equal(t, TestStatusPassed, d.Result)
+	assert.Empty(t, d.IncompleteReasons())
+	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+	assert.Equal(t, []string{a, first, second}, d.Files)
+	assert.Equal(t, []string{first, second}, d.Dirs)
+	assert.Equal(t, []string{first + "/*", second + "/*"}, d.Globs)
+	assert.Equal(t, 3.0, d.RecorderMS)
+	assert.Equal(t, []string{"child_process", "worker_thread"}, r.Dependencies[filepath.Join(root, "incomplete.js")].IncompleteReasons())
+	assert.Equal(t, TestStatusFailed, r.Dependencies[filepath.Join(root, "error.js")].Result)
+	assert.Equal(t, TestStatusFailed, r.Dependencies[filepath.Join(root, "missed.js")].Result)
+	assert.Equal(t, TestStatusPassed, r.Dependencies[filepath.Join(root, "missing.js")].Result)
+	for _, file := range []string{"b/same.js", "missing.js", "invalid.js", "absent.js", "unreported.js"} {
+		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
+	}
+
+	for _, extra := range []string{`{`, `{"version":2,"test_file":"/unknown.js"}`} {
+		t.Setenv("EXTRA_RECORD", extra)
+		r := NewRunResult(nil)
+		require.NoError(t, j.Run(r, cases, false))
+		assert.Equal(t, []string{"no_record"}, r.Dependencies[a].IncompleteReasons(), extra)
+	}
+}
