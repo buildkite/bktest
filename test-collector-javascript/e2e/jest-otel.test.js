@@ -988,11 +988,16 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
         runtime: path.join(dir, 'runtime.js'),
         reporters: ['default', [require.resolve('../jest/reporter'), { otelEnabled: true }]],
       }
-      const outcome = await runChildren('extended', { config: JSON.stringify(config) })
+      const output = path.join(dir, 'records')
+      const outcome = await runChildren('extended', {
+        config: JSON.stringify(config),
+        env: { BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+      })
       if (outcome.result.code) throw new Error(outcome.result.stderr)
       expect(outcome.result.code).toBe(0)
       expect(outcome.warnings).toEqual([])
       expect(outcome.roots.map((span) => span.attributes['buildkite.test.name']).sort()).toEqual(['one', 'two'])
+      expect(fs.readdirSync(output)).toHaveLength(1)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }, 60000)
 

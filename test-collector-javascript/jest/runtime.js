@@ -22,7 +22,7 @@ const extend = (Base) => class BuildkiteTestEngineRuntime extends Base {
   constructor(config, environment, ...rest) {
     super(config, environment, ...rest)
     const [, , , , testPath, globalConfig] = rest
-    if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1') {
+    if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1' && !this._buildkiteRecord) {
       try {
         this._buildkiteRecord = require('./dependencyRecorder')(this, config, testPath, globalConfig, load('jest-runtime/package.json').version)
       } catch (error) {
@@ -101,7 +101,10 @@ const extend = (Base) => class BuildkiteTestEngineRuntime extends Base {
     try {
       return super.teardown()
     } finally {
-      this._buildkiteRecord?.()
+      // Nested runtime extensions share one recorder for this test file.
+      const record = this._buildkiteRecord
+      this._buildkiteRecord = undefined
+      record?.()
     }
   }
 
