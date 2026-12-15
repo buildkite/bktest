@@ -110,7 +110,11 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(results).toHaveLength(5)
     for (const record of results) {
       expect(record).toMatchObject({
-        test_runner: 'jest', jest_version: version, partial: false,
+        test_runner: 'jest',
+        test_runner_version: version,
+        runtime_version: process.versions.node,
+        recorder_version: '2',
+        partial_run: false,
         files: expect.arrayContaining([record.test_file, full('setup.js'), full('factory.js'), full('second/shared/index.js')]),
         globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('__mocks__/factory{,.*}')]),
       })
@@ -149,8 +153,8 @@ test('records sandbox inputs separately for each Jest file, including cached and
 
     run('1', '--testNamePattern=filesystem', 'inputs.test.js')
     const attempts = records().filter(record => record.test_file === inputs.test_file)
-    expect(attempts.map(record => record.partial).sort()).toEqual([false, true])
-    expect(attempts.find(record => record.partial).files).toContain(full('__snapshots__/inputs.test.js.snap'))
+    expect(attempts.map(record => record.partial_run).sort()).toEqual([false, true])
+    expect(attempts.find(record => record.partial_run).files).toContain(full('__snapshots__/inputs.test.js.snap'))
 
     fs.rmSync(output, { recursive: true })
     fs.writeFileSync(output, '')
