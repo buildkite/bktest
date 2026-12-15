@@ -67,7 +67,7 @@ func multiProcessRunner(cfg *config.Config) (runner.MultiProcessRunner, error) {
 	if err != nil {
 		return nil, err
 	}
-	processes, ok := testRunner.(runner.MultiProcessRunner)
+	processes, ok := testRunner.MultiProcessRunner()
 	if !ok {
 		return nil, fmt.Errorf("--runner-count above 1 isn't supported for %s", cfg.TestRunner)
 	}

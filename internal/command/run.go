@@ -22,6 +22,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/programstatus"
 	"github.com/buildkite/bktest/v3/internal/runner"
+	"github.com/buildkite/bktest/v3/internal/runners/jest"
 	"github.com/buildkite/bktest/v3/internal/version"
 	"github.com/olekukonko/tablewriter"
 	"github.com/urfave/cli/v3"
@@ -559,7 +560,7 @@ func omitNotRunTests(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	filtered, err := runner.OmitNotRunJestTests(data)
+	filtered, err := jest.OmitNotRunTests(data)
 	if err != nil {
 		return "", err
 	}
