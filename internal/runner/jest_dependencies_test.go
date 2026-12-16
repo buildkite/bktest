@@ -110,11 +110,19 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	partial := fingerprinted["b/same.js"]
 	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
 
-	require.NoError(t, os.Mkdir(first, 0755)) // Not a readable file.
+	require.NoError(t, os.Mkdir(first, 0755))
+	fingerprinted = r.FingerprintJestDependencies(root)
+	got = fingerprinted[d.Selector]
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, "directory", got.Fingerprints["file:first"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["dir:first"])
+
+	require.NoError(t, os.Remove(first))
+	require.NoError(t, os.WriteFile(first, nil, 0600)) // Can't list a regular file.
 	fingerprinted = r.FingerprintJestDependencies(root)
 	incomplete := fingerprinted["incomplete.js"]
 	assert.Equal(t, []string{"child_process", "unreadable_dependency", "worker_thread"}, incomplete.IncompleteReasons())
-	assert.NotContains(t, incomplete.Fingerprints, "file:first")
+	assert.NotContains(t, incomplete.Fingerprints, "dir:first")
 	partial = fingerprinted["b/same.js"]
 	assert.Equal(t, []string{"no_record", "unreadable_dependency"}, partial.IncompleteReasons())
 	assert.Empty(t, d.IncompleteReasons())

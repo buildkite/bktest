@@ -1,8 +1,8 @@
 package runner
 
 import (
+	"bytes"
 	"crypto/sha1" // #nosec G505 -- Git's SHA-1 object format.
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -36,7 +36,7 @@ func (s snapshot) values(keys []string) map[string]string {
 	return values
 }
 
-// Cache failures too. Glob matches share the same file reads as direct keys.
+// Cache each key, including failed lookups, across receipts in one build.
 type snapshot struct {
 	repo  *os.Root
 	cache map[string]string
@@ -74,59 +74,64 @@ func (s snapshot) fingerprint(key string) string {
 	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
 		return ""
 	}
-	if kind == "file" || kind == "dir" {
+	var listing bytes.Buffer
+	switch kind {
+	case "file":
 		info, err := fs.Stat(s.repo.FS(), name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return "absent"
 		}
-		if err != nil || (kind == "file" && !info.Mode().IsRegular()) || (kind == "dir" && !info.IsDir()) {
-			return ""
-		}
-		if kind == "file" {
-			return s.gitBlobID(name, info.Size())
-		}
-	}
-	h := sha256.New()
-	switch kind {
-	case "dir":
-		entries, err := fs.ReadDir(s.repo.FS(), name)
 		if err != nil {
 			return ""
 		}
-		// ReadDir sorts by name. A NUL cannot occur in a name.
+		if info.IsDir() {
+			return "directory"
+		}
+		if !info.Mode().IsRegular() {
+			return ""
+		}
+		file, err := s.repo.Open(name)
+		if err != nil {
+			return ""
+		}
+		defer file.Close()
+		return gitBlobID(file, info.Size())
+	case "dir":
+		entries, err := fs.ReadDir(s.repo.FS(), name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "absent"
+		}
+		if err != nil {
+			return ""
+		}
+		// ReadDir sorts immediate entries by name.
 		for _, entry := range entries {
-			fmt.Fprintf(h, "%s\x00", entry.Name())
+			listing.WriteString(entry.Name())
+			listing.WriteByte('\n')
 		}
 	case "glob":
 		matches, err := s.glob(name)
 		if err != nil {
 			return ""
 		}
+		// Globs track resolution candidates. Loaded files have their own keys.
 		for _, path := range matches {
-			value := s.lookup("file:" + path)
-			if value == "" {
-				return ""
-			}
-			fmt.Fprintf(h, "%s\x00%s\n", path, value)
+			listing.WriteString(path)
+			listing.WriteByte('\n')
 		}
 	default:
 		return ""
 	}
-	return fmt.Sprintf("%x", h.Sum(nil))
+	return gitBlobID(&listing, int64(listing.Len()))
 }
 
 // Match git hash-object --stdin even for generated files and checkouts without Git.
-func (s snapshot) gitBlobID(name string, size int64) string {
-	file, err := s.repo.Open(name)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
+func gitBlobID(input io.Reader, size int64) string {
 	h := sha1.New() // #nosec G401 -- Git blob identity, not authentication.
 	if _, err := fmt.Fprintf(h, "blob %d\x00", size); err != nil {
 		return ""
 	}
-	if n, err := io.Copy(h, file); err != nil || n != size {
+	if n, err := io.Copy(h, input); err != nil || n != size {
 		return ""
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
