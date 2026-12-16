@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -31,6 +32,54 @@ type RecorderVersions struct {
 	TestRunnerVersion string `json:"test_runner_version"`
 	RuntimeVersion    string `json:"runtime_version"`
 	RecorderVersion   string `json:"recorder_version"`
+}
+
+type FingerprintedReceipt struct {
+	DependencyReceipt
+	Fingerprints map[string]string
+}
+
+// Match the Jest recorder's escaping of literal path components.
+var globLiteral = regexp.MustCompile(`[\\*?\[\]{}~]`)
+
+// FingerprintJestDependencies snapshots the merged receipts after the last
+// attempt. Keep the original records intact, including failures and retries.
+func (r *RunResult) FingerprintJestDependencies(root string) map[string]FingerprintedReceipt {
+	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
+	s := newSnapshot(root)
+	defer s.close()
+	root, _ = filepath.Abs(root)
+	prefix := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
+	globPrefix := globLiteral.ReplaceAllString(prefix, `\$0`)
+	for _, d := range r.Dependencies {
+		keys := []string{"runtime:node"}
+		unreadable := false
+		for kind, paths := range map[string][]string{"file:": d.Files, "dir:": d.Dirs} {
+			for _, path := range paths {
+				name, err := filepath.Rel(root, path)
+				if err != nil || !filepath.IsLocal(name) || filepath.Clean(path) != path {
+					unreadable = true
+					continue
+				}
+				keys = append(keys, kind+filepath.ToSlash(name))
+			}
+		}
+		for _, pattern := range d.Globs {
+			name, ok := strings.CutPrefix(pattern, globPrefix)
+			if !ok {
+				unreadable = true
+				continue
+			}
+			keys = append(keys, "glob:"+name)
+		}
+		values := s.values(keys)
+		out := FingerprintedReceipt{*d, values}
+		if unreadable || len(values) != len(keys) || (d.RuntimeVersion != "" && values["runtime:node"] != d.RuntimeVersion) {
+			out.reasons = uniqueInputs(slices.Concat(d.IncompleteReasons(), []string{"unreadable_dependency"}))
+		}
+		receipts[d.Selector] = out
+	}
+	return receipts
 }
 
 // IncompleteReasons is empty only when at least one execution covered the

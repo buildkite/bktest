@@ -1,0 +1,159 @@
+package runner
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+
+	"drjosh.dev/zzglob"
+)
+
+// FingerprintDependencies evaluates repository-relative keys for a new build.
+// Missing answers must count as changed, never as matching an absent file.
+func FingerprintDependencies(root string, keys []string) map[string]string {
+	s := newSnapshot(root)
+	defer s.close()
+	return s.values(keys)
+}
+
+func (s snapshot) values(keys []string) map[string]string {
+	values := make(map[string]string, len(keys))
+	if s.repo == nil {
+		return values
+	}
+	for _, key := range keys {
+		if value := s.lookup(key); value != "" {
+			values[key] = value
+		}
+	}
+	return values
+}
+
+// Cache failures too. Glob matches share the same file reads as direct keys.
+type snapshot struct {
+	repo  *os.Root
+	cache map[string]string
+}
+
+func newSnapshot(root string) snapshot {
+	repo, _ := os.OpenRoot(root) // An unavailable checkout yields no answers.
+	return snapshot{repo, make(map[string]string)}
+}
+
+func (s snapshot) close() {
+	if s.repo != nil {
+		_ = s.repo.Close()
+	}
+}
+
+func (s snapshot) lookup(key string) string {
+	if value, ok := s.cache[key]; ok {
+		return value
+	}
+	value := s.fingerprint(key)
+	s.cache[key] = value
+	return value
+}
+
+func (s snapshot) fingerprint(key string) string {
+	if key == "runtime:node" {
+		version, err := exec.Command("node", "-p", "process.versions.node").Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(version))
+	}
+	kind, name, ok := strings.Cut(key, ":")
+	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
+		return ""
+	}
+	h := sha256.New()
+	if kind == "file" || kind == "dir" {
+		info, err := fs.Stat(s.repo.FS(), name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "absent"
+		}
+		if err != nil || (kind == "file" && !info.Mode().IsRegular()) || (kind == "dir" && !info.IsDir()) {
+			return ""
+		}
+	}
+	switch kind {
+	case "file":
+		file, err := s.repo.Open(name)
+		if err != nil {
+			return ""
+		}
+		defer file.Close()
+		if _, err := io.Copy(h, file); err != nil {
+			return ""
+		}
+	case "dir":
+		entries, err := fs.ReadDir(s.repo.FS(), name)
+		if err != nil {
+			return ""
+		}
+		// ReadDir sorts by name. A NUL cannot occur in a name.
+		for _, entry := range entries {
+			fmt.Fprintf(h, "%s\x00", entry.Name())
+		}
+	case "glob":
+		matches, err := s.glob(name)
+		if err != nil {
+			return ""
+		}
+		for _, path := range matches {
+			value := s.lookup("file:" + path)
+			if value == "" {
+				return ""
+			}
+			fmt.Fprintf(h, "%s\x00%s\n", path, value)
+		}
+	default:
+		return ""
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func (s snapshot) glob(pattern string) ([]string, error) {
+	// The recorder uses forward slashes and backslash escapes on every OS.
+	p, err := zzglob.Parse(pattern, zzglob.ExpandTilde(false), zzglob.WithSwapSlashes(false), zzglob.AllowEscaping(true))
+	if err != nil {
+		return nil, err
+	}
+	var matches []string
+	err = p.Glob(func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			// A missing search root has no matches.
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// A literal pattern prefix can start the walk inside an excluded tree.
+		for part := range strings.SplitSeq(path, "/") {
+			if part == ".git" || part == "node_modules" {
+				if entry.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			if info, err := s.repo.Stat(path); err == nil && info.IsDir() {
+				return nil // zzglob descends into the target separately.
+			}
+		}
+		if !entry.IsDir() && p.Match(path) {
+			matches = append(matches, path)
+		}
+		return nil
+	}, zzglob.WithFilesystem(s.repo.FS()), zzglob.TranslateSlashes(false), zzglob.WalkIntermediateDirs(true))
+	slices.Sort(matches)
+	return matches, err
+}

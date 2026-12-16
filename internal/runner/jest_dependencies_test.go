@@ -27,7 +27,7 @@ function run(file, status, options = {}) {
     {title: 'example', status}, {title: 'other', status: retry ? 'pending' : 'passed'}
   ]})
   const record = {version: 1, test_runner: 'jest', test_runner_version: '29.7.0',
-    recorder_version: '2', runtime_version: '22.0.0', test_file: name, partial_run: retry,
+    recorder_version: '2', runtime_version: process.versions.node, test_file: name, partial_run: retry,
     files: [name, input], dirs: [input], globs: [input + '/*'], recorder_ms: 1.5,
     incomplete_reason: null, ...options}
   const output = file === 'missing' && retry ? path.dirname(dir) : dir
@@ -98,6 +98,26 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	for _, file := range []string{"b/same.js", "missing.js", "invalid.js", "absent.js", "unreported.js"} {
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
 	}
+
+	fingerprinted := r.FingerprintJestDependencies(root)
+	got := fingerprinted[d.Selector]
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, TestStatusPassed, got.Result)
+	assert.True(t, got.FailedOnAnyAttempt)
+	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
+	assert.Equal(t, FingerprintDependencies(root, keys), got.Fingerprints)
+	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
+	partial := fingerprinted["b/same.js"]
+	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
+
+	require.NoError(t, os.Mkdir(first, 0755)) // Not a readable file.
+	fingerprinted = r.FingerprintJestDependencies(root)
+	incomplete := fingerprinted["incomplete.js"]
+	assert.Equal(t, []string{"child_process", "unreadable_dependency", "worker_thread"}, incomplete.IncompleteReasons())
+	assert.NotContains(t, incomplete.Fingerprints, "file:first")
+	partial = fingerprinted["b/same.js"]
+	assert.Equal(t, []string{"no_record", "unreadable_dependency"}, partial.IncompleteReasons())
+	assert.Empty(t, d.IncompleteReasons())
 
 	for _, extra := range []string{`{`, `{"version":2,"test_file":"/unknown.js"}`} {
 		t.Setenv("EXTRA_RECORD", extra)
