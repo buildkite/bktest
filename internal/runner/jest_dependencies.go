@@ -3,8 +3,10 @@ package runner
 import (
 	"crypto/rand"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -42,18 +44,63 @@ type FingerprintedReceipt struct {
 // Match the Jest recorder's escaping of literal path components.
 var globLiteral = regexp.MustCompile(`[\\*?\[\]{}~]`)
 
+// Jest can load config before the recorder starts. Include the working directory
+// and its ancestors up to the checkout root, where a workspace may share a lockfile.
+func (s snapshot) jestGlobals(root string) (map[string]string, bool) {
+	if s.repo == nil {
+		return nil, false
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, false
+	}
+	dir, err := filepath.Rel(root, cwd)
+	if err != nil || !filepath.IsLocal(dir) {
+		dir = "."
+	}
+	keys := []string{"runtime:node"}
+	files := []string{
+		"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
+		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc",
+	}
+	for dir = filepath.ToSlash(dir); ; dir = path.Dir(dir) {
+		for _, name := range files {
+			keys = append(keys, "file:"+path.Join(dir, name))
+		}
+		base := globLiteral.ReplaceAllString(dir, `\$0`)
+		for _, name := range []string{"jest.config.*", "babel.config.*", ".babelrc.*"} {
+			pattern := path.Join(base, name)
+			id, matches := s.glob(pattern)
+			s.cache["glob:"+pattern] = id
+			keys = append(keys, "glob:"+pattern)
+			for _, match := range matches {
+				keys = append(keys, "file:"+match)
+			}
+		}
+		if dir == "." {
+			break
+		}
+	}
+	values := s.values(keys)
+	return values, len(values) == len(keys)
+}
+
 // FingerprintJestDependencies snapshots the merged receipts after the last
 // attempt. Keep the original records intact, including failures and retries.
 func (r *RunResult) FingerprintJestDependencies(root string) map[string]FingerprintedReceipt {
 	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
+	if len(r.Dependencies) == 0 {
+		return receipts
+	}
 	s := newSnapshot(root)
 	defer s.close()
 	root, _ = filepath.Abs(root)
+	globals, complete := s.jestGlobals(root)
 	prefix := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
 	globPrefix := globLiteral.ReplaceAllString(prefix, `\$0`)
 	for _, d := range r.Dependencies {
-		keys := []string{"runtime:node"}
-		unreadable := false
+		var keys []string
+		unreadable := !complete || (d.RuntimeVersion != "" && globals["runtime:node"] != d.RuntimeVersion)
 		for kind, paths := range map[string][]string{"file:": d.Files, "dir:": d.Dirs} {
 			for _, path := range paths {
 				name, err := filepath.Rel(root, path)
@@ -73,8 +120,10 @@ func (r *RunResult) FingerprintJestDependencies(root string) map[string]Fingerpr
 			keys = append(keys, "glob:"+name)
 		}
 		values := s.values(keys)
+		unreadable = unreadable || len(values) != len(keys)
+		maps.Copy(values, globals)
 		out := FingerprintedReceipt{*d, values}
-		if unreadable || len(values) != len(keys) || (d.RuntimeVersion != "" && values["runtime:node"] != d.RuntimeVersion) {
+		if unreadable {
 			out.reasons = uniqueInputs(slices.Concat(d.IncompleteReasons(), []string{"unreadable_dependency"}))
 		}
 		receipts[d.Selector] = out

@@ -105,7 +105,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	assert.Equal(t, TestStatusPassed, got.Result)
 	assert.True(t, got.FailedOnAnyAttempt)
 	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
-	assert.Equal(t, FingerprintDependencies(root, keys), got.Fingerprints)
+	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, keys))
 	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
 	partial := fingerprinted["b/same.js"]
 	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())

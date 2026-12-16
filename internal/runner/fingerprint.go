@@ -74,7 +74,6 @@ func (s snapshot) fingerprint(key string) string {
 	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
 		return ""
 	}
-	var listing bytes.Buffer
 	switch kind {
 	case "file":
 		info, err := fs.Stat(s.repo.FS(), name)
@@ -105,24 +104,18 @@ func (s snapshot) fingerprint(key string) string {
 			return ""
 		}
 		// ReadDir sorts immediate entries by name.
+		var listing bytes.Buffer
 		for _, entry := range entries {
 			listing.WriteString(entry.Name())
 			listing.WriteByte('\n')
 		}
+		return gitBlobID(&listing, int64(listing.Len()))
 	case "glob":
-		matches, err := s.glob(name)
-		if err != nil {
-			return ""
-		}
-		// Globs track resolution candidates. Loaded files have their own keys.
-		for _, path := range matches {
-			listing.WriteString(path)
-			listing.WriteByte('\n')
-		}
+		id, _ := s.glob(name)
+		return id
 	default:
 		return ""
 	}
-	return gitBlobID(&listing, int64(listing.Len()))
 }
 
 // Match git hash-object --stdin even for generated files and checkouts without Git.
@@ -137,11 +130,12 @@ func gitBlobID(input io.Reader, size int64) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-func (s snapshot) glob(pattern string) ([]string, error) {
+// Return the matches too so global config files can be hashed without a second walk.
+func (s snapshot) glob(pattern string) (string, []string) {
 	// The recorder uses forward slashes and backslash escapes on every OS.
 	p, err := zzglob.Parse(pattern, zzglob.ExpandTilde(false), zzglob.WithSwapSlashes(false), zzglob.AllowEscaping(true))
 	if err != nil {
-		return nil, err
+		return "", nil
 	}
 	var matches []string
 	err = p.Glob(func(path string, entry fs.DirEntry, err error) error {
@@ -171,6 +165,14 @@ func (s snapshot) glob(pattern string) ([]string, error) {
 		}
 		return nil
 	}, zzglob.WithFilesystem(s.repo.FS()), zzglob.TranslateSlashes(false), zzglob.WalkIntermediateDirs(true))
+	if err != nil {
+		return "", nil
+	}
 	slices.Sort(matches)
-	return matches, err
+	var listing bytes.Buffer
+	for _, path := range matches {
+		listing.WriteString(path)
+		listing.WriteByte('\n')
+	}
+	return gitBlobID(&listing, int64(listing.Len())), matches
 }
