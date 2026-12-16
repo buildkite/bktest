@@ -61,7 +61,7 @@ func (s snapshot) jestGlobals(root string) (map[string]string, bool) {
 	keys := []string{"runtime:node"}
 	files := []string{
 		"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
-		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc",
+		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc", ".babelignore",
 	}
 	for dir = filepath.ToSlash(dir); ; dir = path.Dir(dir) {
 		for _, name := range files {

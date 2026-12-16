@@ -130,6 +130,16 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	require.NotEmpty(t, before[jestGlob])
 	keys := slices.Collect(maps.Keys(before))
 	assert.Equal(t, before, FingerprintDependencies(root, keys))
+
+	const ignore = "file:packages/[app]/.babelignore"
+	require.Equal(t, "absent", before[ignore])
+	require.NoError(t, os.WriteFile(".babelignore", nil, 0600))
+	assert.Equal(t, emptyBlob, FingerprintDependencies(root, keys)[ignore])
+	require.NoError(t, os.WriteFile(".babelignore", []byte("dist/\n"), 0600))
+	assert.Equal(t, "849ddff3b7ec917b5f4563e9a6d3ea63ea512a70", FingerprintDependencies(root, keys)[ignore])
+	require.NoError(t, os.Remove(".babelignore"))
+	assert.Equal(t, "absent", FingerprintDependencies(root, keys)[ignore])
+
 	require.NoError(t, os.WriteFile("jest.config.ts", []byte("export default {}"), 0600))
 	require.NoError(t, os.Remove(filepath.Join(root, "yarn.lock")))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "babel.config.cjs"), nil, 0600))
