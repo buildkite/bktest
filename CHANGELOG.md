@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add experimental [Jest dependency recording](./docs/jest.md#record-dependencies), disabled by default. Recording stays local and does not enable dependency-based test selection.
 
 ## 3.9.0 - 2026-12-15
 - Recover work from lost pool workers sooner by reducing the default lease lifetime from ten minutes to three. [Configure the lifetime](./docs/pool-run.md#choose-a-lease-lifetime) if workers need more time to recover from network interruptions.

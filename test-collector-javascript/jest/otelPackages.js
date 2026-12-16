@@ -35,6 +35,13 @@ class JestOtelPackages {
     this.resolved = new Map()
   }
 
+  // Collector imports run in the same sandbox as the suite.
+  collectorImport(load) {
+    const previous = this.context.loadingCollector
+    this.context.loadingCollector = true
+    try { return load() } finally { this.context.loadingCollector = previous }
+  }
+
   load(file, load) {
     if (!this.names.size) return load()
     if (!this.resolved.has(file)) {
@@ -57,14 +64,14 @@ class JestOtelPackages {
         if (!this.instances.has(name)) {
           this.instances.set(name, null)
           const { context } = this
-          const api = context.runtime.requireModuleOrMock(resolved, '@opentelemetry/api')
+          const api = this.collectorImport(() => context.runtime.requireModuleOrMock(resolved, '@opentelemetry/api'))
           if (api?.trace?.getTracerProvider?._isMockFunction || typeof api?.trace?.getSpan !== 'function' || typeof api?.context?.with !== 'function' ||
               typeof api?.context?.active !== 'function' || typeof api.context.active()?.getValue !== 'function') {
             this.names.clear()
             context.warnOnce(`package-api:${context.testPath}`, 'OpenTelemetry package instrumentation skipped because its API is mocked or incomplete; test.execution export remains enabled.')
             return exports
           }
-          const mod = context.runtime.requireModule(context.testPath, resolved)
+          const mod = this.collectorImport(() => context.runtime.requireModule(context.testPath, resolved))
           const instance = new mod[className]({ enabled: false })
           // Use this sandbox's API, not the worker's copy.
           instance.setMeterProvider(api.metrics.getMeterProvider())

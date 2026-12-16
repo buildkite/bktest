@@ -370,6 +370,30 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
 }
 
 ;(otelSupported ? describe : describe.skip)('file-backed parent export', () => {
+  test('records dependencies alongside OpenTelemetry spans without listing installed packages', async () => {
+    server = await startOtlpServer()
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-otel-inputs-'))
+    try {
+      const result = await spoolRun({
+        files: 2, args: ['--runInBand'],
+        env: { BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+        body: `test('work', () => {
+          if (__filename.endsWith('1.test.js')) require('@opentelemetry/api').trace.getTracer('fixture').startSpan('child').end()
+        })`,
+      })
+      expect(result.code).toBe(0)
+      expect(server.spans().map(span => span.name).sort()).toEqual(['child', 'test.execution', 'test.execution'])
+      const records = fs.readdirSync(output).map(file => JSON.parse(fs.readFileSync(path.join(output, file))))
+      expect(records).toHaveLength(2)
+      for (const record of records) {
+        expect(record.files).toContain(record.test_file)
+        expect(record.files).not.toContainEqual(expect.stringContaining('node_modules/@opentelemetry/'))
+      }
+    } finally {
+      fs.rmSync(output, { recursive: true, force: true })
+    }
+  }, 30000)
+
   test('keeps test and child uploads enabled for an inherited-property sampler name', async () => {
     server = await startOtlpServer()
     const result = await spoolRun({ args: ['--runInBand'], env: { OTEL_TRACES_SAMPLER: '__proto__' } })
@@ -964,11 +988,16 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
         runtime: path.join(dir, 'runtime.js'),
         reporters: ['default', [require.resolve('../jest/reporter'), { otelEnabled: true }]],
       }
-      const outcome = await runChildren('extended', { config: JSON.stringify(config) })
+      const output = path.join(dir, 'records')
+      const outcome = await runChildren('extended', {
+        config: JSON.stringify(config),
+        env: { BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+      })
       if (outcome.result.code) throw new Error(outcome.result.stderr)
       expect(outcome.result.code).toBe(0)
       expect(outcome.warnings).toEqual([])
       expect(outcome.roots.map((span) => span.attributes['buildkite.test.name']).sort()).toEqual(['one', 'two'])
+      expect(fs.readdirSync(output)).toHaveLength(1)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }, 60000)
 

@@ -113,7 +113,7 @@ steps:
           - "npm install --ignore-scripts --legacy-peer-deps"
           - "node .buildkite/otel-lines.js 3"
           - "node .buildkite/install-jest-otel-tools.js"
-          - "EXPECTED_JEST_VERSION=30.5.2 npm test -- --runInBand e2e/jest-otel.test.js"
+          - "EXPECTED_JEST_VERSION=30.5.2 npm test -- --runInBand e2e/jest-otel.test.js e2e/jest-dependencies.test.js"
         plugins:
           - docker#v3.7.0:
               image: cypress/base:22.15.0

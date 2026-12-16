@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Jest: add experimental [dependency recording](README.md#jest), disabled by default. Recording stays local and does not enable dependency-based test selection.
+
 ## 1.16.3
 
 - Require axios 1.20.0 or later. To also get follow-redirects 1.16.2 or later, update axios to 1.22.0 or later in your lockfile.
