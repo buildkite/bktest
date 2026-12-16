@@ -112,6 +112,10 @@ func (p *PluginRunner) Run(result *RunResult, tests []plan.TestCase, retry bool)
 		return fmt.Errorf("failed to build command: %w", err)
 	}
 	cmd := commandWithEnvironment(p, prepared.Argv[0], prepared.Argv[1:])
+	if p.Name() == "Jest" && os.Getenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES") == "1" {
+		dir := jestRecordDir(cmd)
+		defer result.collectJestDependencies(dir, tests, retry, p.info.Config.ResultPath)
+	}
 	cmdErr := runPreparedCommand(cmd, prepared.StdoutPath)
 	h, ok := p.newHandler().(runnerplugin.AttemptInterpreter)
 	if !ok {
