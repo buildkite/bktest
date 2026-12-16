@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"crypto/sha1" // #nosec G505 -- Git's SHA-1 object format.
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -73,7 +74,6 @@ func (s snapshot) fingerprint(key string) string {
 	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
 		return ""
 	}
-	h := sha256.New()
 	if kind == "file" || kind == "dir" {
 		info, err := fs.Stat(s.repo.FS(), name)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -82,17 +82,12 @@ func (s snapshot) fingerprint(key string) string {
 		if err != nil || (kind == "file" && !info.Mode().IsRegular()) || (kind == "dir" && !info.IsDir()) {
 			return ""
 		}
+		if kind == "file" {
+			return s.gitBlobID(name, info.Size())
+		}
 	}
+	h := sha256.New()
 	switch kind {
-	case "file":
-		file, err := s.repo.Open(name)
-		if err != nil {
-			return ""
-		}
-		defer file.Close()
-		if _, err := io.Copy(h, file); err != nil {
-			return ""
-		}
 	case "dir":
 		entries, err := fs.ReadDir(s.repo.FS(), name)
 		if err != nil {
@@ -115,6 +110,23 @@ func (s snapshot) fingerprint(key string) string {
 			fmt.Fprintf(h, "%s\x00%s\n", path, value)
 		}
 	default:
+		return ""
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// Match git hash-object --stdin even for generated files and checkouts without Git.
+func (s snapshot) gitBlobID(name string, size int64) string {
+	file, err := s.repo.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	h := sha1.New() // #nosec G401 -- Git blob identity, not authentication.
+	if _, err := fmt.Fprintf(h, "blob %d\x00", size); err != nil {
+		return ""
+	}
+	if n, err := io.Copy(h, file); err != nil || n != size {
 		return ""
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))

@@ -9,24 +9,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	emptyBlob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391" // git hash-object --stdin </dev/null
+	emptyGlob = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+)
+
 func TestFingerprintDependencies(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	require.NoError(t, os.MkdirAll("src/a", 0755))
 	require.NoError(t, os.WriteFile("src/a.js", []byte("abc"), 0644))
 	require.NoError(t, os.WriteFile("src/a/b.js", nil, 0644))
-	const empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 	const glob = "glob:src/**/*.js"
 	keys := []string{glob, "file:src/a/b.js", "file:src/new.js", "dir:src", "dir:missing", "glob:missing/**"}
 	before := FingerprintDependencies(root, keys)
 	// a.js sorts before a/b.js, opposite to directory walk order.
 	require.Equal(t, map[string]string{
-		glob:              "86e73c1154aa83971a8277d94089956d9b2ae9d685ac08b753f1d78bea071948",
+		glob:              "f129894fd6d997d9051efed8e28e7d24ad97e70d91ac9e42e92375aca215f7f0",
 		"dir:src":         "ba631b57eb84657045c1ab0cec4c61d9fa88f5c3a01c6f02dce9b34b153c2ff1",
-		"file:src/a/b.js": empty,
+		"file:src/a/b.js": emptyBlob,
 		"file:src/new.js": "absent",
 		"dir:missing":     "absent",
-		"glob:missing/**": empty,
+		"glob:missing/**": emptyGlob,
 	}, before)
 	for _, dir := range []string{"src/a/node_modules", "src/a/.git"} {
 		require.NoError(t, os.Mkdir(dir, 0755))
@@ -42,7 +46,7 @@ func TestFingerprintDependencies(t *testing.T) {
 	renamed := FingerprintDependencies(root, keys)
 	assert.NotEqual(t, after[glob], renamed[glob])
 	assert.NotEqual(t, after["dir:src"], renamed["dir:src"])
-	assert.Equal(t, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", renamed["file:src/new.js"])
+	assert.Equal(t, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f", renamed["file:src/new.js"])
 }
 
 func TestFingerprintUnavailableInputs(t *testing.T) {
@@ -58,7 +62,7 @@ func TestFingerprintUnavailableInputs(t *testing.T) {
 		"dir:labels", "file:.", "glob:[abc", "runtime:node", "runtime:unknown", "env:PATH",
 	})
 	assert.Equal(t, map[string]string{
-		"file:alias":  "38895e01358f87cef5dee1d0c3d01764c6dd1ba7b182ba61bf89c97e3718c3b8",
+		"file:alias":  "f04aaf82a00323718412dc713f231e108921aaeb",
 		"file:broken": "absent",
 	}, got)
 }
@@ -72,7 +76,7 @@ func TestFingerprintSharedFile(t *testing.T) {
 	first := s.lookup("glob:*.js")
 	require.NotEmpty(t, first)
 	require.NoError(t, os.WriteFile(file, []byte("changed"), 0644))
-	assert.Equal(t, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", s.lookup("file:shared.js"))
+	assert.Equal(t, emptyBlob, s.lookup("file:shared.js"))
 	assert.Equal(t, first, s.lookup("glob:shared{,.*}"))
 }
 
@@ -94,7 +98,7 @@ func TestFingerprintJestPaths(t *testing.T) {
 	assert.Contains(t, inside.Fingerprints, "file:[slug].js")
 	match := inside.Fingerprints[`glob:\[slug\]{,.*}`]
 	require.NotEmpty(t, match)
-	assert.NotEqual(t, inside.Fingerprints["file:[slug].js"], match)
+	assert.NotEqual(t, emptyGlob, match)
 	outside := got["outside"]
 	assert.Equal(t, []string{"unreadable_dependency"}, outside.IncompleteReasons())
 	assert.Len(t, outside.Fingerprints, 1) // Only the shared runtime.
