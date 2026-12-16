@@ -103,17 +103,19 @@ the LICENSE file in its directory.
 
 ### Working in Amp orbs
 
-[`.agents/setup`](.agents/setup) prepares Debian 12 and 13 Linux orbs with the
-toolchains and dependencies for all eight collectors. Amp snapshots that
-environment so fresh orbs can reuse it; a stale snapshot reruns the
-idempotent setup using its existing caches. The initial download can take
-several minutes. [`.agents/resume`](.agents/resume) restores shell activation
-after orb startup and wake, without reinstalling anything.
+On Debian 12 and 13 Linux orbs, [`.agents/setup`](.agents/setup) installs
+system packages and toolchains, then installs dependencies for JavaScript
+(including Chromium and Cypress), Python, Ruby, Rust and .NET in parallel.
+Amp snapshots them for reuse.
+
+Before testing Android, Elixir or Swift, run `.agents/setup-collector android`,
+`.agents/setup-collector elixir` or `.agents/setup-collector swift` from the
+repository root. Each command installs dependencies for just that collector.
 
 Orb-only versions are in [`.agents/mise.toml`](.agents/mise.toml), based on
 the collectors' pins and CI versions. Setup installs prebuilt toolchains;
-resume adds a login-shell hook that activates them in every orb shell,
-because shared snapshots do not preserve it. Agents and supervised services
+[`.agents/resume`](.agents/resume) restores the login-shell hook that activates
+them because shared snapshots do not preserve it. Agents and supervised services
 receive the same environment. This does not change local developer defaults
 or replace the CI compatibility matrices. Keep the orb versions in sync when
 changing a collector's toolchain requirements.
@@ -131,10 +133,10 @@ Run these commands from the corresponding collector directory:
 | Swift | `swift test --parallel --jobs 2` |
 | Android | `support/scripts/lint && support/scripts/sdk-unit-tests` |
 
-JavaScript includes Chromium and Cypress. Android includes JDK 17, SDK 34,
-and SDK test/lint dependencies, but not an emulator or the example app's
-published collector dependency. Setup accepts the Android SDK licenses;
-running instrumented tests still requires a device or emulator. Swift's
+The orb includes JDK 17. `.agents/setup-collector android` accepts the Android
+SDK licenses and installs SDK 34 and test/lint dependencies. It skips the
+example app's published collector dependency. Instrumented tests still
+require a device or emulator. Swift's
 Linux tests work here; Apple-platform builds still require macOS/Xcode.
 
 No staff-only endpoints, credentials, registry logins, or release actions
@@ -142,14 +144,15 @@ are part of setup. Keep any credentials for real uploads or releases in
 Amp secrets, not committed files or snapshot-time authentication. Follow
 [RELEASING.md](RELEASING.md) for publishing.
 
-To refresh dependencies after editing manifests, rerun `.agents/setup`
-from the repository root. The npm cache key includes all workspace
+After editing manifests, rerun `.agents/setup-collector <name>` from the
+repository root. Use the lowercase collector name (`dotnet` for .NET).
+The npm cache key includes all workspace
 manifests, the lockfile, and Node/npm versions. If `node_modules` was
 manually damaged, remove `test-collector-javascript/node_modules/.orb-dependencies`
-before rerunning setup to force a clean install. Other collectors use
-their package managers' normal cache checks. To verify lifecycle changes,
-syntax-check both scripts, time setup twice, and check tool availability in a
-new login shell after resume rather than sourcing the profile.
+before rerunning `.agents/setup-collector javascript` to force a clean install.
+Other collectors use their package managers' normal cache checks. To verify
+lifecycle changes, syntax-check all three scripts, time setup twice, and check
+tool availability in a new login shell after resume rather than sourcing the profile.
 
 ## Test Engine CLI
 

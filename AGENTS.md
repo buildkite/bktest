@@ -49,7 +49,9 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 
 ## In an orb
 
-- `.agents/setup` installs every collector's toolchain and dependencies at the versions in `.agents/mise.toml`, which follow the collectors' CI rather than the root `.tool-versions`. Update `.agents/mise.toml` when a collector's toolchain requirement changes.
+- JavaScript (including browsers), Python, Ruby, Rust and .NET dependencies are preinstalled. Before testing Android, Elixir or Swift, run `.agents/setup-collector <name>` once from the repository root with `android`, `elixir` or `swift`.
+- After dependency changes, rerun `.agents/setup-collector <name>` for that collector. Use the lowercase name (`dotnet` for .NET).
+- `.agents/setup` installs the toolchains pinned in `.agents/mise.toml`, which follow the collectors' CI rather than the root `.tool-versions`. Update those pins when a collector's toolchain requirement changes.
 - If `ruby`, `cargo`, `dotnet`, `mix`, `swift`, or `java` is missing, start the command with `eval "$(~/.local/bin/mise -C .agents env -s bash)" &&` from the repository root. If that fails, read the end of `/home/user/.cache/amp/logs/setup.log` before installing anything.
 - Orb setup doesn't run `bin/setup`; run it yourself before the full CLI suite.
 - Orbs have no Android device or emulator, so they run only the Android collector's JVM tests.

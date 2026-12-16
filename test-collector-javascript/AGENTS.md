@@ -6,7 +6,7 @@ One npm package with reporters for Jest, Jasmine, Mocha, Cypress, Playwright, an
 
 Run these from this directory. CI uses the Node version in `.node-version`.
 
-- Install dependencies and browsers with `npm ci && npx playwright install chromium && npm exec --workspace examples/cypress -- cypress install`.
+- Orbs preinstall dependencies and browsers. After dependency changes, run `../.agents/setup-collector javascript` here. Outside orbs, run `npm ci && npx playwright install chromium && npm exec --workspace examples/cypress -- cypress install`.
 - Install the Jest OpenTelemetry test tools with `node .buildkite/install-jest-otel-tools.js` (about 10 seconds); orb setup skips this. Without them, the jsdom, happy-dom, and `tsc` cases in `e2e/jest-otel.test.js` skip with a warning. Set `EXPECTED_JEST_VERSION=29.7.0`, as CI does, to make them fail instead.
 - Iterate on one file or test, such as `npx jest util/uploadTestResults.test.js` or `npx jest e2e/vitest.test.js -t "<test name>"`.
 - To test another framework version, run that version's compatibility step from `.buildkite/pipeline.yml`, then restore the `package.json` and `package-lock.json` files it changed.
