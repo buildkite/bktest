@@ -37,6 +37,7 @@ run('a/same', retry ? 'passed' : 'failed')
 run('missing', retry ? 'passed' : 'failed')
 run('missed', retry ? 'pending' : 'failed')
 run('incomplete', retry ? 'passed' : 'failed', {incomplete_reason: retry ? 'worker_thread' : 'child_process'})
+run('stable', 'passed')
 run('unscheduled', 'passed')
 if (process.env.EXTRA_RECORD) fs.writeFileSync(path.join(dir, 'extra.json'), process.env.EXTRA_RECORD)
 if (!retry) {
@@ -57,6 +58,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		{Format: plan.TestCaseFormatSelector, Value: "./a/same.js"}, {Path: "missed.js"},
 		{Path: "b/same.js"}, {Path: "missing.js"}, {Path: "incomplete.js"},
 		{Path: "invalid.js"}, {Path: "absent.js"}, {Path: "error.js"}, {Path: "unreported.js"},
+		{Path: "stable.js"},
 	}
 	r := NewRunResult(nil)
 	root, err := os.Getwd()
@@ -65,11 +67,17 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	require.NoError(t, j.Run(r, cases, false))
 	require.Len(t, r.Dependencies, len(cases))
 	require.Equal(t, TestStatusFailed, r.Dependencies[a].Result)
+	require.True(t, r.Dependencies[a].FailedOnAnyAttempt)
+	assert.False(t, r.Dependencies[filepath.Join(root, "stable.js")].FailedOnAnyAttempt)
 	require.NoError(t, j.Run(r, r.FailedTests(), true))
 	require.Len(t, r.Dependencies, len(cases))
 	d := r.Dependencies[a]
 	assert.Equal(t, "./a/same.js", d.Selector)
 	assert.Equal(t, TestStatusPassed, d.Result)
+	assert.True(t, d.FailedOnAnyAttempt)
+	for _, failed := range r.FailedTests() {
+		assert.NotEqual(t, "a/same.js", failed.Path)
+	}
 	assert.Empty(t, d.IncompleteReasons())
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
 	assert.Equal(t, []string{a, first, second}, d.Files)
@@ -80,6 +88,13 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	assert.Equal(t, TestStatusFailed, r.Dependencies[filepath.Join(root, "error.js")].Result)
 	assert.Equal(t, TestStatusFailed, r.Dependencies[filepath.Join(root, "missed.js")].Result)
 	assert.Equal(t, TestStatusPassed, r.Dependencies[filepath.Join(root, "missing.js")].Result)
+	for _, file := range []string{"error.js", "missed.js", "missing.js", "incomplete.js"} {
+		assert.True(t, r.Dependencies[filepath.Join(root, file)].FailedOnAnyAttempt, file)
+	}
+	stable := r.Dependencies[filepath.Join(root, "stable.js")]
+	assert.Equal(t, TestStatusPassed, stable.Result)
+	assert.False(t, stable.FailedOnAnyAttempt)
+	assert.Empty(t, stable.IncompleteReasons())
 	for _, file := range []string{"b/same.js", "missing.js", "invalid.js", "absent.js", "unreported.js"} {
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
 	}

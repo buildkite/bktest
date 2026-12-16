@@ -17,6 +17,8 @@ import (
 type DependencyReceipt struct {
 	Selector string
 	Result   TestStatus
+	// FailedOnAnyAttempt remains true even when a later retry passes.
+	FailedOnAnyAttempt bool
 	RecorderVersions
 	Files, Globs, Dirs []string
 	RecorderMS         float64
@@ -108,6 +110,7 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 		}
 		if d := r.Dependencies[path]; d != nil {
 			d.Result = TestStatusFailed
+			d.FailedOnAnyAttempt = true
 			d.fileError = d.fileError || fileError
 		}
 	}
@@ -163,6 +166,7 @@ func (r *RunResult) setDependencyResults() {
 		switch test.Status {
 		case TestStatusFailed:
 			d.Result = TestStatusFailed
+			d.FailedOnAnyAttempt = true
 		case TestStatusPassed:
 			if d.Result != TestStatusFailed {
 				d.Result = TestStatusPassed
