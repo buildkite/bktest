@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Mark each failed Rust test separately in job logs when program status is enabled. The JSON stream on stdout stays unchanged.
 - Fix missing results when tests in different Rust modules share the same name.
 
 ## 0.1.5
