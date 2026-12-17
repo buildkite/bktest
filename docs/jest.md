@@ -40,7 +40,9 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 Your organization must have dependency uploads enabled and the suite's OIDC policy must grant the Buildkite job `write_uploads`. A collector token alone won't work.
 
-`bktest run` uploads on pushes and scheduled builds on the pipeline's default branch, excluding tags and pull requests. The suite must use the same default branch. After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes, even if tests failed. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
+`bktest run` uploads on pushes and scheduled builds on the pipeline's default branch, excluding tags and pull requests. The suite must use the same default branch.
+
+After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes if at least one test file passed or failed. If every file was skipped or had no reported outcome, bktest skips the upload. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:

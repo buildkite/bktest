@@ -18,8 +18,17 @@ import (
 	"github.com/buildkite/bktest/v3/internal/version"
 )
 
+func hasDependencyResult(result *runner.RunResult) bool {
+	for _, receipt := range result.Dependencies {
+		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
+			return true
+		}
+	}
+	return false
+}
+
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if len(result.Dependencies) == 0 {
+	if !hasDependencyResult(result) {
 		return nil
 	}
 	// The API checks the signed job claims against the suite's default branch.

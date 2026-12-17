@@ -48,8 +48,10 @@ fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
 }))
 const testResults = [{name, status, assertionResults: [{title:'example', status}]}]
 if (!retry) testResults.push({name:path.resolve('b.js'), status:'pending', assertionResults:[{title:'skip',status:'pending'}]})
+if (process.env.JEST_REPORT_MODE === 'skipped') testResults[0] = {...testResults[1], name}
+if (process.env.JEST_REPORT_MODE === 'missing') testResults.length = 0
 fs.writeFileSync(process.argv[3], JSON.stringify({testResults}))
-process.exitCode = retry ? 0 : 1
+process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 `), 0600))
 	for _, tc := range []struct {
 		name              string
@@ -59,6 +61,8 @@ process.exitCode = retry ? 0 : 1
 		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule"},
 		{"rejection preserves failure", 0, 403, "", ""},
 		{"outage preserves success", 1, 503, "", ""},
+		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
+		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
 		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", ""},
 		{"other branch", 0, 0, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
 		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
@@ -96,7 +100,7 @@ process.exitCode = retry ? 0 : 1
 			}
 			err := Run(t.Context(), cfg, "tests.txt")
 			server.Close()
-			if tc.retries == 0 {
+			if tc.retries == 0 && tc.value != "skipped" {
 				var exit *exec.ExitError
 				require.ErrorAs(t, err, &exit)
 				assert.Equal(t, 1, exit.ExitCode())
