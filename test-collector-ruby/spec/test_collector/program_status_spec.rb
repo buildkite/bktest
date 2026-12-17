@@ -5,6 +5,24 @@ RSpec.describe Buildkite::TestCollector::ProgramStatus do
     allow(ENV).to receive(:[]).and_call_original
     fake_env("CI", "true")
     fake_env("BUILDKITE_PROGRAM_STATUS", "true")
+    fake_env("BKTEST_PROGRAM_STATUS_PARENT_ID", nil)
+  end
+
+  it "nests both ends of each failure under the running bktest command" do
+    %w[bktest/run bktest/pool/run bktest/pool/exec bktest/pool/consume].each do |parent|
+      fake_env("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+      block = described_class.build { ["Cart", nil] }.wrap("\n  1) Cart\n")
+      ids = block.scan(/:id=([^:]+)/).flatten
+      expect(ids.first).to match(%r{\A#{parent}/[a-f0-9]{32}\z})
+      expect(ids).to eq([ids.first, ids.first])
+    end
+  end
+
+  it "ignores unknown or malformed parent IDs" do
+    ["bktest/plan", "bktest/run/", "BKTEST/run", "bktest/run\n", "bktest/run:state=clear"].each do |parent|
+      fake_env("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+      expect { described_class.failure { ["Cart", nil] } }.to output(/:id=[a-f0-9]{32}:/).to_stderr
+    end
   end
 
   it "marks each failed attempt on its own named line without copying exception output" do

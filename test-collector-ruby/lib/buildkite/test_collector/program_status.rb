@@ -19,6 +19,10 @@ class Buildkite::TestCollector::ProgramStatus
     # Exception messages can include diffs, captured output or backtraces.
     reason = text(exception&.class&.name, 2048, "Test failed")
     id = Buildkite::TestCollector::UUID.call.delete("-")
+    parent = ENV["BKTEST_PROGRAM_STATUS_PARENT_ID"]
+    if %w[bktest/run bktest/pool/run bktest/pool/exec bktest/pool/consume].include?(parent)
+      id = "#{parent}/#{id}"
+    end
     fields = "id=#{id}:app=bktest-ruby:title=#{[@title].pack('m0')}"
     @working = "\e]7501;state=working:#{fields}\e\\"
     @error = "\e]7501;state=error:#{fields}:msg=#{[reason].pack('m0')}\e\\"
