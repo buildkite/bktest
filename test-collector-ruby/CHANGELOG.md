@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Add a separate OSC 7501 marker for each failed RSpec example, Minitest test
+  or Cucumber scenario so you can jump to each failure in supported logs.
+
 ## v2.17.2
 
 * Fix the collector failing to load in Bundler apps on Ruby 4.0 that don't already depend on `logger`.

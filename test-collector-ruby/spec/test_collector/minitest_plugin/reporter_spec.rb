@@ -38,10 +38,12 @@ RSpec.describe Buildkite::TestCollector::MinitestPlugin::Reporter do
     reporter = Buildkite::TestCollector::MinitestPlugin::Reporter.new(io, {})
     trace = double("Trace")
     allow(Buildkite::TestCollector.uploader).to receive(:traces) { { "test.rb:1" => trace } }
-    result = double("Result", assertions: 1, passed?: false, skipped?: false, source_location: "test.rb:1")
+    result = double("Result", assertions: 1, passed?: false, skipped?: false, source_location: "test.rb:1",
+                    klass: "CartTest", name: "test_total", failure: Minitest::UnexpectedError.new(ArgumentError.new))
+    allow(ENV).to receive(:[]).and_call_original
+    fake_env("BUILDKITE_PROGRAM_STATUS", "true")
 
-    # does this raise an error?
-    reporter.record(result)
+    expect { reporter.record(result) }.to output(/Failed: CartTest#test_total/).to_stderr
 
     reset_io(io)
   end

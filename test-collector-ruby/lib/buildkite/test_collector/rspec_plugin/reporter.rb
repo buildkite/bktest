@@ -13,6 +13,10 @@ module Buildkite::TestCollector::RSpecPlugin
 
     def handle_example(notification)
       example = notification.example
+      if example.execution_result.status == :failed
+        Buildkite::TestCollector::ProgramStatus.failure { [example.full_description, notification.exception] }
+      end
+
       trace = Buildkite::TestCollector.uploader.traces[example.id]
       # A failing before(:context) or an outer around hook that raises first
       # fails the example without entering our around(:each). The span is the

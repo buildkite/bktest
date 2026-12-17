@@ -55,6 +55,10 @@ After do |scenario|
       location_prefix:  Buildkite::TestCollector.location_prefix,
     )
 
+    if scenario.failed?
+      Buildkite::TestCollector::ProgramStatus.failure { [trace.full_name, scenario.exception] }
+    end
+
     Buildkite::TestCollector.uploader.traces[scenario.location.to_s] = trace
 
     if Buildkite::TestCollector.session

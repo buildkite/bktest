@@ -4,6 +4,17 @@ require "buildkite/test_collector/rspec_plugin/reporter"
 
 RSpec.describe Buildkite::TestCollector::RSpecPlugin::Reporter do
 
+  it "marks a failed example even when setup prevented tracing" do
+    allow(ENV).to receive(:[]).and_call_original
+    fake_env("BUILDKITE_PROGRAM_STATUS", "1")
+    allow(Buildkite::TestCollector.uploader).to receive(:traces).and_return({})
+    example = fake_example(status: :failed, full_description: "Cart totals")
+    notification = RSpec::Core::Notifications::ExampleNotification.for(example)
+    reporter = described_class.new(StringIO.new)
+
+    expect { reporter.handle_example(notification) }.to output(/Failed: Cart totals/).to_stderr
+  end
+
   it "test reporter works with a passed RSpec example" do
     Buildkite::TestCollector.configure(
       hook: :rspec,
