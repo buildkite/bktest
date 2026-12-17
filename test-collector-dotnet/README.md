@@ -33,6 +33,16 @@ $ dotnet test Buildkite.TestAnalytics.Tests
 
 If all is well, you should see the test run in the test analytics section of the Buildkite dashboard.
 
+## Failure markers
+
+The collector writes an OSC 7501 error to stderr for each failed xUnit execution, including each failed theory row. The marker includes the test display name and a short failure category.
+
+The collector nests failures under the `bktest` invocation that ran them so the log can show individual failures instead of that invocation’s summary. `BKTEST_PROGRAM_STATUS_PARENT_ID` must contain `bktest/run`, `bktest/pool/run`, `bktest/pool/exec` or `bktest/pool/consume`, followed by `/` and exactly 32 lowercase hexadecimal characters. Missing or invalid IDs leave each marker standalone.
+
+Set `BUILDKITE_PROGRAM_STATUS=true` to enable markers in CI or `false` to disable them. By default, the collector only writes markers to an interactive terminal outside CI and Buildkite, unless `TERM=dumb`.
+
+The NuGet package registers a VSTest logger for `dotnet test`. If you specify another logger, include `--logger buildkite` too, for example `dotnet test --logger trx --logger buildkite`.
+
 ## 🔜 Roadmap
 
 See the [GitHub 'enhancement' issues](https://github.com/buildkite/test-collector-dotnet/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) for planned features. Pull requests are always welcome, and we’ll give you feedback and guidance if you choose to contribute 💚
