@@ -1,7 +1,7 @@
 defmodule BuildkiteTestCollector.ProgramStatus do
   @moduledoc false
 
-  @parents ~w(bktest/run bktest/pool/run bktest/pool/exec bktest/pool/consume)
+  @parent_id ~r"\Abktest/(?:run|pool/(?:run|exec|consume))/[0-9a-f]{32}\z"
 
   def error(result, state) do
     if enabled?() do
@@ -30,11 +30,9 @@ defmodule BuildkiteTestCollector.ProgramStatus do
 
   defp marker_id(uuid) do
     id = String.replace(uuid, "-", "")
+    parent = System.get_env("BKTEST_PROGRAM_STATUS_PARENT_ID", "")
 
-    case System.get_env("BKTEST_PROGRAM_STATUS_PARENT_ID") do
-      parent when parent in @parents -> parent <> "/" <> id
-      _ -> id
-    end
+    if parent =~ @parent_id, do: parent <> "/" <> id, else: id
   end
 
   # String.byte_slice/3 isn't available on Elixir 1.16.

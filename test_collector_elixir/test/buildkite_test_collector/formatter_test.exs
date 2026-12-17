@@ -140,20 +140,12 @@ defmodule BuildkiteTestCollector.FormatterTest do
       end
     end
 
-    test "nests failed attempts only under exact bktest command IDs", %{state: state} do
+    test "nests failed attempts under the specific bktest invocation", %{state: state} do
       System.put_env("BUILDKITE_PROGRAM_STATUS", "true")
 
-      for {parent, prefix} <- [
-            {"bktest/run", "bktest/run/"},
-            {"bktest/pool/run", "bktest/pool/run/"},
-            {"bktest/pool/exec", "bktest/pool/exec/"},
-            {"bktest/pool/consume", "bktest/pool/consume/"},
-            {"bktest/plan", ""},
-            {"bktest/run/", ""},
-            {"bktest/run ", ""},
-            {"BKTEST/RUN", ""},
-            {"", ""}
-          ] do
+      for command <- ~w(run pool/run pool/exec pool/consume),
+          invocation <- ~w(0123456789abcdef0123456789abcdef fedcba9876543210fedcba9876543210) do
+        parent = "bktest/#{command}/#{invocation}"
         System.put_env("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
 
         output =
@@ -168,9 +160,32 @@ defmodule BuildkiteTestCollector.FormatterTest do
         assert first != second
 
         for id <- [first, second] do
-          assert String.starts_with?(id, prefix)
-          assert String.replace_prefix(id, prefix, "") =~ ~r/^[a-f0-9]{32}$/
+          assert id =~ ~r"\A#{parent}/[a-f0-9]{32}\z"
         end
+      end
+    end
+
+    test "keeps markers standalone for missing or malformed invocation IDs", %{state: state} do
+      System.put_env("BUILDKITE_PROGRAM_STATUS", "true")
+      invocation = "0123456789abcdef0123456789abcdef"
+
+      for parent <- [
+            "bktest/run",
+            "bktest/pool/run",
+            "bktest/pool/exec",
+            "bktest/pool/consume",
+            "bktest/plan/#{invocation}",
+            "bktest/run/#{String.upcase(invocation)}",
+            "bktest/run/#{String.slice(invocation, 0, 31)}",
+            "bktest/run/#{invocation}0",
+            "bktest/run/#{invocation}\n",
+            "bktest/run/#{invocation}/extra",
+            "other/bktest/run/#{invocation}",
+            ""
+          ] do
+        System.put_env("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+        output = capture_io(:stderr, fn -> finish(failing_test(), state) end)
+        assert output =~ ~r/:id=[a-f0-9]{32}:app=exunit:/
       end
     end
 
