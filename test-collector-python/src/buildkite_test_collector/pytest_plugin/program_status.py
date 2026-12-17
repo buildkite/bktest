@@ -1,20 +1,21 @@
 """Mark failed pytest executions in logs with OSC 7501."""
 
 import os
+import re
 import sys
 from base64 import b64encode
 from dataclasses import dataclass
-from typing import Callable, Generator
+from typing import Callable, Generator, TextIO
 
 import pytest
 from _pytest.terminal import TerminalReporter
 
 from ..collector.payload import TestData, TestResultFailed
 
-_PARENTS = ("bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume")
+_PARENT = re.compile(r"bktest/(?:run|pool/(?:run|exec|consume))/[0-9a-f]{32}")
 
 
-def enabled() -> bool:
+def enabled(stream: TextIO | None) -> bool:
     """Follow bktest's program status settings."""
     # Match bktest's strconv.ParseBool overrides, including invalid-value fallback.
     value = os.getenv("BUILDKITE_PROGRAM_STATUS")
@@ -23,7 +24,7 @@ def enabled() -> bool:
     if value in ("0", "f", "F", "FALSE", "false", "False"):
         return False
     return (not os.getenv("CI") and not os.getenv("BUILDKITE")
-            and os.getenv("TERM") != "dumb" and sys.stderr is not None and sys.stderr.isatty())
+            and os.getenv("TERM") != "dumb" and stream is not None and stream.isatty())
 
 
 def _encode(text: str) -> str:
@@ -58,8 +59,8 @@ class FailureMarkers:
     """Match each settled failure to its first failing report, including subtests."""
 
     def __init__(self) -> None:
-        parent = os.getenv("BKTEST_PROGRAM_STATUS_PARENT_ID")
-        self._prefix = f"{parent}/" if parent in _PARENTS else ""
+        parent = os.getenv("BKTEST_PROGRAM_STATUS_PARENT_ID", "")
+        self._prefix = f"{parent}/" if _PARENT.fullmatch(parent) else ""
         self._first: dict[str, pytest.TestReport] = {}
         self._pending: dict[int, tuple[pytest.TestReport, _Marker]] = {}
 
@@ -102,9 +103,12 @@ class FailureMarkers:
         # pytest exposes no per-block hook. These two methods bracket the native
         # heading and traceback without including the next report or short summary.
         # pylint: disable=protected-access
+        writer = reporter._tw
+        # pytest can write to a file even when stderr is a terminal.
+        if not enabled(getattr(writer, "_file", None)):
+            return
         headline = reporter._getfailureheadline
         summary = reporter._outrep_summary
-        writer = reporter._tw
 
         def start(rep: pytest.TestReport) -> str:
             heading = headline(rep)

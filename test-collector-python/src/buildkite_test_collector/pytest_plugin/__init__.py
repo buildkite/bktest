@@ -1,6 +1,7 @@
 """Buildkite test collector for Pytest."""
 
 import os
+import sys
 from typing import Tuple
 
 import pytest
@@ -48,7 +49,7 @@ def pytest_configure(config):
     # The controller replays worker reports. Keep its markers registered until
     # the terminal summary, even when the persistent runner unloads the collector.
     markers = None
-    if not is_xdist_worker and enabled():
+    if not is_xdist_worker and enabled(sys.stderr):
         markers = FailureMarkers()
         config.pluginmanager.register(markers)
     plugin = BuildkitePlugin(payload, rootpath=config.rootpath, markers=markers)
