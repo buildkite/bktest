@@ -11,10 +11,18 @@ module Buildkite::TestCollector::MinitestPlugin
     def record(result)
       super
 
-      if Buildkite::TestCollector.uploader
-        if trace = Buildkite::TestCollector.uploader.traces[result.source_location]
-          Buildkite::TestCollector.session.add_example_to_send_queue(result.source_location)
+      return unless Buildkite::TestCollector.uploader
+
+      unless result.passed? || result.skipped?
+        Buildkite::TestCollector::ProgramStatus.failure do
+          failure = result.failure
+          failure = failure.error if failure.is_a?(Minitest::UnexpectedError)
+          ["#{result.klass}##{result.name}", failure]
         end
+      end
+
+      if Buildkite::TestCollector.uploader.traces[result.source_location]
+        Buildkite::TestCollector.session.add_example_to_send_queue(result.source_location)
       end
     end
 
