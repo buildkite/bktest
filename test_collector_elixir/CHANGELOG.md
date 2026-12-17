@@ -5,6 +5,10 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## Unreleased
+
+* Add a separate log marker for each failed ExUnit test so you can jump to it in job logs that support program status.
+
 ## [v0.3.2](https://github.com/buildkite/text_collector_elixir/compare/v0.3.1...v0.3.2) (2025-09-23)
 
 

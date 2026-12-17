@@ -1,10 +1,11 @@
 defmodule BuildkiteTestCollector.FormatterTest do
   @moduledoc false
 
-  use ExUnit.Case, async: true
+  use BuildkiteTestCollector.EnvironmentCase
   use Mimic
 
   import BuildkiteTestCollector.ExUnitDataHelpers
+  import ExUnit.CaptureIO
   alias BuildkiteTestCollector.{CiEnv, Duration, Formatter, HttpTransport, Instant, Payload}
 
   setup do
@@ -92,6 +93,83 @@ defmodule BuildkiteTestCollector.FormatterTest do
     end
   end
 
+  describe "program status" do
+    setup :clear_environment
+    setup :stub_generic_ci_environment
+
+    setup do
+      on_exit(fn -> System.delete_env("BUILDKITE_PROGRAM_STATUS") end)
+      :ok
+    end
+
+    test "each failed attempt gets its own named line, even if the retry passes", %{state: state} do
+      System.put_env("BUILDKITE_PROGRAM_STATUS", "true")
+      failed = failing_test()
+      passed = %{failed | state: nil}
+
+      output =
+        capture_io(:stderr, fn ->
+          Enum.reduce(
+            [failed, failed, passed, skipped_test(), invalid_test(), excluded_test()],
+            state,
+            &finish/2
+          )
+        end)
+
+      lines = String.split(output, "\n", trim: true)
+      assert [first, second] = lines
+      assert first != second
+
+      for line <- lines do
+        assert [_, title, msg] =
+                 Regex.run(
+                   ~r/^\e\]7501;state=error:id=[a-f0-9]{32}:app=exunit:title=([^:]+):msg=(.+)\e\\Failed: FailingTest test failing$/,
+                   line
+                 )
+
+        assert Base.decode64!(title) == "FailingTest test failing"
+        assert Base.decode64!(msg) == "Assertion failed"
+      end
+    end
+
+    test "a missing start and retrying an upload add no markers", %{state: state} do
+      System.put_env("BUILDKITE_PROGRAM_STATUS", "1")
+      expect(HttpTransport, :maybe_send_batch, fn _ -> {:error, :timeout} end)
+
+      expect(HttpTransport, :send, fn payload ->
+        assert [%{result: "failed"}] = payload.data
+        {:ok, %{}}
+      end)
+
+      output =
+        capture_io(:stderr, fn ->
+          state = finish(failing_test(), state)
+          {:noreply, state} = Formatter.handle_cast({:test_finished, failing_test()}, state)
+          Formatter.handle_cast({:suite_finished, %{}}, state)
+        end)
+
+      assert length(Regex.scan(~r/\e\]7501;/, output)) == 1
+    end
+
+    test "keeps the visible name and title on one line within the UTF-8 byte limit", %{
+      state: state
+    } do
+      System.put_env("BUILDKITE_PROGRAM_STATUS", "1")
+      name = String.to_atom("test\n\e\a" <> String.duplicate("🍎", 60))
+      output = capture_io(:stderr, fn -> finish(%{failing_test() | name: name}, state) end)
+      [_, title] = Regex.run(~r/:title=([^:]+):/, output)
+      assert Base.decode64!(title) == "FailingTest test " <> String.duplicate("🍎", 43)
+      assert String.ends_with?(output, "Failed: #{Base.decode64!(title)}\n")
+    end
+
+    test "stays silent in CI without a true override", %{state: state} do
+      for value <- [nil, "0", "false", "invalid"] do
+        if value, do: System.put_env("BUILDKITE_PROGRAM_STATUS", value)
+        assert capture_io(:stderr, fn -> finish(failing_test(), state) end) == ""
+      end
+    end
+  end
+
   describe ":suite_started event" do
     test "it sets the payload started_at time", %{state: state} do
       {:noreply, state} = Formatter.handle_cast({:suite_started, []}, state)
@@ -141,6 +219,12 @@ defmodule BuildkiteTestCollector.FormatterTest do
       assert [span] = Map.get(state.spans, test_id)
       assert span.duration.usec == 13_000_000
     end
+  end
+
+  defp finish(test, state) do
+    {:noreply, state} = Formatter.handle_cast({:test_started, test}, state)
+    {:noreply, state} = Formatter.handle_cast({:test_finished, test}, state)
+    state
   end
 
   defp test_id(%{module: module, name: name}), do: {module, name}
