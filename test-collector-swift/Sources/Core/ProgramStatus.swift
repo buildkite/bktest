@@ -12,13 +12,17 @@ enum ProgramStatus {
   }
 
   static func reportFailure(_ test: TestState) {
-    guard enabled(ProcessInfo.processInfo.environment, isTerminal: isatty(STDERR_FILENO) == 1) else { return }
-    let line = failureLine(test)
+    let environment = ProcessInfo.processInfo.environment
+    guard enabled(environment, isTerminal: isatty(STDERR_FILENO) == 1) else { return }
+    let line = failureLine(test, parentID: environment["BKTEST_PROGRAM_STATUS_PARENT_ID"])
     _ = line.withCString { write(STDERR_FILENO, $0, line.utf8.count) }
   }
 
-  static func failureLine(_ test: TestState) -> String {
-    let id = test.id.uuidString.replacingOccurrences(of: "-", with: "")
+  static func failureLine(_ test: TestState, parentID: String?) -> String {
+    var id = test.id.uuidString.replacingOccurrences(of: "-", with: "")
+    if let parentID, ["bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"].contains(parentID) {
+      id = "\(parentID)/\(id)"
+    }
     let controls = CharacterSet.controlCharacters.union(.newlines)
     var name = ""
     for scalar in "\(test.className).\(test.testName)".unicodeScalars where !controls.contains(scalar) {

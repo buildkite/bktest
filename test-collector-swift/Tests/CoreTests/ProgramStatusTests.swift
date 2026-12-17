@@ -22,6 +22,17 @@ final class ProgramStatusTests: XCTestCase {
     XCTAssertTrue(ProgramStatus.enabled(["BUILDKITE_PROGRAM_STATUS": "invalid"], isTerminal: true))
   }
 
+  func testOnlyKnownCommandsCanParentFailureMarkers() {
+    let test = TestState(id: UUID(), className: "Spec", testName: "example")
+    let id = test.id.uuidString.replacingOccurrences(of: "-", with: "")
+    for parent in ["bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"] {
+      XCTAssertTrue(ProgramStatus.failureLine(test, parentID: parent).contains(":id=\(parent)/\(id):"))
+    }
+    for parent in ["", "bktest/plan", "bktest/run/", "bktest/run ", "BKTEST/run", "bktest/run:state=done"] {
+      XCTAssertTrue(ProgramStatus.failureLine(test, parentID: parent).contains(":id=\(id):"))
+    }
+  }
+
   func testFailureLineKeepsTheTitleWithin192BytesWithoutSplittingUnicode() {
     let issue = TestIssue("private diff", context: .init())
     let name = String(repeating: "é", count: 93)
@@ -32,7 +43,7 @@ final class ProgramStatusTests: XCTestCase {
     let title = Data("Spec.\(name)".utf8).base64EncodedString()
     let message = Data("2 XCTest issues".utf8).base64EncodedString()
     XCTAssertEqual(
-      ProgramStatus.failureLine(test),
+      ProgramStatus.failureLine(test, parentID: nil),
       "\u{1b}]7501;state=error:id=0123456789ABCDEF0123456789ABCDEF:app=swift:"
         + "title=\(title):msg=\(message)\u{1b}\\Failed: Spec.\(name)\n"
     )

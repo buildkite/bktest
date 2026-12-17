@@ -193,11 +193,14 @@ The same key value pair can be specified in your main bundle's `info.plist` file
 #### Failure markers in job logs
 
 To jump to individual failures in job logs that support OSC 7501, also map
-`BUILDKITE_PROGRAM_STATUS` to `$(BUILDKITE_PROGRAM_STATUS)`. Alternatively,
-pass the agent's setting to the test runner when invoking `xcodebuild`:
+`BUILDKITE_PROGRAM_STATUS` to `$(BUILDKITE_PROGRAM_STATUS)`. When using `bktest`,
+map `BKTEST_PROGRAM_STATUS_PARENT_ID` the same way so the log can show individual
+failures in place of the command summary. Alternatively, pass both settings
+to the test runner when invoking `xcodebuild`:
 
 ```bash
 TEST_RUNNER_BUILDKITE_PROGRAM_STATUS="$BUILDKITE_PROGRAM_STATUS" \
+TEST_RUNNER_BKTEST_PROGRAM_STATUS_PARENT_ID="${BKTEST_PROGRAM_STATUS_PARENT_ID:-}" \
   xcodebuild test -scheme MyProject -parallel-testing-enabled NO
 ```
 
