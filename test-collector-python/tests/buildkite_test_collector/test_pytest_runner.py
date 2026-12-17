@@ -240,10 +240,13 @@ def test_runs_every_batch_in_one_pytest_session(harness):
               {"format": "selector", "value": "test_b.py"}),
         batch("b_3", {"format": "file", "path": "test_broken.py"}),
         {"type": "done", "reason": "plan_completed"},
-    ])
+    ], BUILDKITE_PROGRAM_STATUS="true")
     output, _ = process.communicate(timeout=60)
 
     assert process.returncode == 0, output
+    assert output.count("\x1b]7501;state=working:") == 1
+    assert output.count("\x1b]7501;state=error:") == 1
+    assert "\x1b\\___" in output
     assert "[buildkite-pytest] Running batch b_2:" in output
     assert "[buildkite-pytest]   test_a.py::test_flaky" in output
 
