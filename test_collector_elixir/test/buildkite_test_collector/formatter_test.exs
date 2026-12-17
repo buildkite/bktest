@@ -52,6 +52,28 @@ defmodule BuildkiteTestCollector.FormatterTest do
   end
 
   describe ":test_finished event" do
+    test "logs rejected batches and waits for another full batch", %{state: state} do
+      previous = Application.fetch_env(:buildkite_test_collector, :batch_size)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, size} -> Application.put_env(:buildkite_test_collector, :batch_size, size)
+          :error -> Application.delete_env(:buildkite_test_collector, :batch_size)
+        end
+      end)
+
+      Application.put_env(:buildkite_test_collector, :batch_size, 2)
+      expect(Req, :post, 2, fn _ -> {:ok, %Req.Response{status: 503}} end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          state = Enum.reduce(1..5, state, fn _, state -> finish(passing_test(), state) end)
+          assert state.payload.data_size == 1
+        end)
+
+      assert log =~ "503"
+    end
+
     test "it removes the start time from the formatter state",
          %{state: state} do
       test = passing_test()
@@ -191,7 +213,7 @@ defmodule BuildkiteTestCollector.FormatterTest do
 
     test "a missing start and retrying an upload add no markers", %{state: state} do
       System.put_env("BUILDKITE_PROGRAM_STATUS", "1")
-      expect(HttpTransport, :maybe_send_batch, fn _ -> {:error, :timeout} end)
+      expect(HttpTransport, :maybe_send_batch, fn payload -> {:error, :timeout, payload} end)
 
       expect(HttpTransport, :send, fn payload ->
         assert [%{result: "failed"}] = payload.data

@@ -169,7 +169,7 @@ defmodule BuildkiteTestCollector.Formatter do
           {:ok, payload} ->
             {:noreply, %{state | timings: timings, payload: payload}}
 
-          {:error, reason} ->
+          {:error, reason, payload} ->
             Logger.warning("Error sending test suite analytics batch: #{inspect(reason)}")
             {:noreply, %{state | timings: timings, payload: payload}}
         end
