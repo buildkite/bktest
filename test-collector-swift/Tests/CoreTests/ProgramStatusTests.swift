@@ -22,14 +22,21 @@ final class ProgramStatusTests: XCTestCase {
     XCTAssertTrue(ProgramStatus.enabled(["BUILDKITE_PROGRAM_STATUS": "invalid"], isTerminal: true))
   }
 
-  func testOnlyKnownCommandsCanParentFailureMarkers() {
+  func testOnlyKnownCommandInvocationsCanParentFailureMarkers() {
     let test = TestState(id: UUID(), className: "Spec", testName: "example")
     let id = test.id.uuidString.replacingOccurrences(of: "-", with: "")
-    for parent in ["bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"] {
+    let invocation = "0123456789abcdef0123456789abcdef"
+    for command in ["bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"] {
+      let parent = "\(command)/\(invocation)"
       XCTAssertTrue(ProgramStatus.failureLine(test, parentID: parent).contains(":id=\(parent)/\(id):"))
+      XCTAssertTrue(ProgramStatus.failureLine(test, parentID: command).contains(":id=\(id):"))
     }
-    for parent in ["", "bktest/plan", "bktest/run/", "bktest/run ", "BKTEST/run", "bktest/run:state=done"] {
-      XCTAssertTrue(ProgramStatus.failureLine(test, parentID: parent).contains(":id=\(id):"))
+    for parent in [
+      "", "bktest/plan/\(invocation)", "bktest/pool/\(invocation)", "other/bktest/run/\(invocation)",
+      "bktest/run/\(invocation.dropLast())", "bktest/run/\(invocation)0", "bktest/run/\(invocation.uppercased())",
+      "bktest/run/\(invocation.dropLast())g", "bktest/run/\(invocation)\n", "bktest/run/\(invocation)/extra",
+    ] {
+      XCTAssertTrue(ProgramStatus.failureLine(test, parentID: parent).contains(":id=\(id):"), parent)
     }
   }
 

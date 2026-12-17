@@ -20,7 +20,8 @@ enum ProgramStatus {
 
   static func failureLine(_ test: TestState, parentID: String?) -> String {
     var id = test.id.uuidString.replacingOccurrences(of: "-", with: "")
-    if let parentID, ["bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"].contains(parentID) {
+    let invocation = #"\Abktest/(run|pool/(run|exec|consume))/[0-9a-f]{32}\z"#
+    if let parentID, parentID.range(of: invocation, options: .regularExpression) != nil {
       id = "\(parentID)/\(id)"
     }
     let controls = CharacterSet.controlCharacters.union(.newlines)
