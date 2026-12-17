@@ -98,7 +98,15 @@ defmodule BuildkiteTestCollector.FormatterTest do
     setup :stub_generic_ci_environment
 
     setup do
-      on_exit(fn -> System.delete_env("BUILDKITE_PROGRAM_STATUS") end)
+      parent = System.get_env("BKTEST_PROGRAM_STATUS_PARENT_ID")
+      System.delete_env("BKTEST_PROGRAM_STATUS_PARENT_ID")
+
+      on_exit(fn ->
+        System.delete_env("BUILDKITE_PROGRAM_STATUS")
+        System.delete_env("BKTEST_PROGRAM_STATUS_PARENT_ID")
+        if parent, do: System.put_env("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+      end)
+
       :ok
     end
 
@@ -129,6 +137,40 @@ defmodule BuildkiteTestCollector.FormatterTest do
 
         assert Base.decode64!(title) == "FailingTest test failing"
         assert Base.decode64!(msg) == "Assertion failed"
+      end
+    end
+
+    test "nests failed attempts only under exact bktest command IDs", %{state: state} do
+      System.put_env("BUILDKITE_PROGRAM_STATUS", "true")
+
+      for {parent, prefix} <- [
+            {"bktest/run", "bktest/run/"},
+            {"bktest/pool/run", "bktest/pool/run/"},
+            {"bktest/pool/exec", "bktest/pool/exec/"},
+            {"bktest/pool/consume", "bktest/pool/consume/"},
+            {"bktest/plan", ""},
+            {"bktest/run/", ""},
+            {"bktest/run ", ""},
+            {"BKTEST/RUN", ""},
+            {"", ""}
+          ] do
+        System.put_env("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+
+        output =
+          capture_io(:stderr, fn ->
+            finish(failing_test(), state)
+            finish(failing_test(), state)
+          end)
+
+        assert [[first], [second]] =
+                 Regex.scan(~r/:id=([^:]+):app=/, output, capture: :all_but_first)
+
+        assert first != second
+
+        for id <- [first, second] do
+          assert String.starts_with?(id, prefix)
+          assert String.replace_prefix(id, prefix, "") =~ ~r/^[a-f0-9]{32}$/
+        end
       end
     end
 

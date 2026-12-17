@@ -1,10 +1,10 @@
 defmodule BuildkiteTestCollector.ProgramStatus do
   @moduledoc false
 
+  @parents ~w(bktest/run bktest/pool/run bktest/pool/exec bktest/pool/consume)
+
   def error(result, state) do
     if enabled?() do
-      id = String.replace(result.id, "-", "")
-
       # TestResult.name already includes the scope. OSC 7501 allows 256 Base64 bytes.
       title =
         result.name
@@ -13,7 +13,7 @@ defmodule BuildkiteTestCollector.ProgramStatus do
 
       IO.puts(:stderr, [
         "\e]7501;state=error:id=",
-        id,
+        marker_id(result.id),
         ":app=exunit:title=",
         Base.encode64(title),
         ":msg=",
@@ -26,6 +26,15 @@ defmodule BuildkiteTestCollector.ProgramStatus do
   rescue
     # A closed stderr must not stop the formatter from uploading results.
     _ in [ErlangError, ArgumentError] -> :ok
+  end
+
+  defp marker_id(uuid) do
+    id = String.replace(uuid, "-", "")
+
+    case System.get_env("BKTEST_PROGRAM_STATUS_PARENT_ID") do
+      parent when parent in @parents -> parent <> "/" <> id
+      _ -> id
+    end
   end
 
   # String.byte_slice/3 isn't available on Elixir 1.16.
