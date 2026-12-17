@@ -10,6 +10,71 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestJestDependencyMutedFailures(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	require.NoError(t, os.WriteFile("run.js", []byte(`
+const retry = process.argv[3] === '--testNamePattern'
+const testResults = []
+function run(file, status, muted, other) {
+  const assertionResults = [{title: 'example', ancestorTitles: ['quiet'], status: muted}]
+  if (other) assertionResults.push({title: 'example', ancestorTitles: ['loud'], status: other})
+  testResults.push({name: require('path').resolve(file), status, assertionResults})
+}
+if (!retry) {
+  run('muted.js', 'failed', 'failed')
+  run('hook.js', 'failed', 'passed')
+  run('mixed.js', 'failed', 'failed', 'failed')
+  run('missed.js', 'failed', 'failed', 'failed')
+  // A duplicate title overwrites the unmuted failure in RunResult.
+  run('duplicate.js', 'failed', 'failed', 'failed')
+  testResults.at(-1).assertionResults.push({title: 'example', ancestorTitles: ['loud'], status: 'passed'})
+} else {
+  run('mixed.js', 'passed', 'pending', 'passed')
+  run('missed.js', 'failed', 'failed', 'pending')
+}
+const numRuntimeErrorTestSuites = retry ? 0 : Number(process.env.RUNTIME_ERRORS)
+require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRuntimeErrorTestSuites}))
+`), 0600))
+	j := NewJest(RunnerConfig{
+		TestCommand:      "node run.js {{resultPath}} {{testExamples}}",
+		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}}",
+		ResultPath:       "result.json",
+	})
+	root, err := os.Getwd()
+	require.NoError(t, err)
+	cases := []plan.TestCase{
+		{Path: "muted.js"}, {Path: "hook.js"}, {Path: "mixed.js"}, {Path: "missed.js"}, {Path: "duplicate.js"},
+	}
+	for _, tc := range []struct {
+		runtimeErrors string
+		want          TestStatus
+	}{
+		{"1", TestStatusPassed}, // Only hook.js failed outside its tests.
+		{"2", TestStatusFailed}, // Jest didn't identify the second hook failure.
+	} {
+		t.Setenv("RUNTIME_ERRORS", tc.runtimeErrors)
+		r := NewRunResult([]plan.TestCase{{Scope: "quiet", Name: "example"}})
+		check := func(file string, want TestStatus) {
+			t.Helper()
+			d := r.Dependencies[filepath.Join(root, file)]
+			assert.Equal(t, want, d.Result, file)
+			assert.True(t, d.FailedOnAnyAttempt, file)
+		}
+		require.NoError(t, j.Run(r, cases, false))
+		check("muted.js", tc.want)
+		check("mixed.js", TestStatusFailed)
+		check("hook.js", TestStatusFailed)
+		check("duplicate.js", TestStatusFailed)
+		require.NoError(t, j.Run(r, r.FailedTests(), true))
+		check("muted.js", tc.want)
+		check("mixed.js", tc.want)
+		check("missed.js", TestStatusFailed)
+		check("hook.js", TestStatusFailed)
+		check("duplicate.js", TestStatusFailed)
+	}
+}
+
 func TestJestDependencyReceipts(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")

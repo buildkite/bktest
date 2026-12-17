@@ -220,25 +220,44 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 			d.Result = TestStatusFailed
 		}
 	}
-	r.setDependencyResults()
+	knownFailures := r.setDependencyResults()
 
 	// Jest retries by name and can visit other files in the original plan.
 	runtimeErrors := 0
+	var failedFiles []*DependencyReceipt
 	for _, file := range report.TestResults {
 		path := filepath.Clean(file.FileName)
 		reported[path]++
 		if file.Status != "failed" {
 			continue
 		}
+		failed, unmatched := false, false
+		for _, a := range file.AssertionResults {
+			if a.Status != "failed" {
+				continue
+			}
+			failed = true
+			if !knownFailures[jestAssertion{path, strings.Join(a.AncestorTitles, " "), a.Title}] {
+				unmatched = true
+				break
+			}
+		}
 		// A hook can fail even when every assertion passed.
-		fileError := !slices.ContainsFunc(file.AssertionResults, func(a jest.Example) bool { return a.Status == "failed" })
-		if fileError {
+		if !failed {
 			runtimeErrors++
 		}
 		if d := r.Dependencies[path]; d != nil {
-			d.Result = TestStatusFailed
+			failedFiles = append(failedFiles, d)
 			d.FailedOnAnyAttempt = true
-			d.fileError = d.fileError || fileError
+			d.fileError = d.fileError || !failed || unmatched
+		}
+	}
+	// Jest counts hooks that failed alongside assertions without naming the
+	// affected files. A filtered retry can't clear that error.
+	for _, d := range failedFiles {
+		if d.fileError || report.NumRuntimeErrorTestSuites > runtimeErrors {
+			d.fileError = true
+			d.Result = TestStatusFailed
 		}
 	}
 	recorded, invalid := r.readJestRecords(dir)
@@ -286,22 +305,30 @@ func (r *RunResult) readJestRecords(dir string) (counts map[string]int, invalid 
 	return counts, invalid
 }
 
-// Use final assertion outcomes, including muted failures. A filtered
-// retry's file status alone can hide a failure it didn't rerun.
-func (r *RunResult) setDependencyResults() {
+type jestAssertion struct{ path, scope, name string }
+
+// A filtered retry's file status alone can hide a failure it didn't rerun.
+func (r *RunResult) setDependencyResults() map[jestAssertion]bool {
 	root, err := os.Getwd()
 	if err != nil {
-		return
+		return nil
 	}
+	knownFailures := make(map[jestAssertion]bool)
 	for _, test := range r.tests {
-		d := r.Dependencies[filepath.Join(root, test.Path)]
+		path := filepath.Join(root, test.Path)
+		d := r.Dependencies[path]
 		if d == nil {
 			continue
 		}
 		switch test.Status {
 		case TestStatusFailed:
-			d.Result = TestStatusFailed
 			d.FailedOnAnyAttempt = true
+			knownFailures[jestAssertion{path, test.Scope, test.Name}] = true
+			if !test.Muted {
+				d.Result = TestStatusFailed
+				continue
+			}
+			fallthrough
 		case TestStatusPassed:
 			if d.Result != TestStatusFailed {
 				d.Result = TestStatusPassed
@@ -314,6 +341,7 @@ func (r *RunResult) setDependencyResults() {
 			d.reasons = append(d.reasons, "no_record")
 		}
 	}
+	return knownFailures
 }
 
 func uniqueInputs(inputs []string) []string {
