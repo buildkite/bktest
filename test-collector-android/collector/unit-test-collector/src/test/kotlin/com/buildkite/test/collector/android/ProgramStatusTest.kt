@@ -36,13 +36,30 @@ class ProgramStatusTest {
     }
 
     @Test
-    fun nestsOnlyUnderExactBktestCommands() {
+    fun nestsOnlyUnderBktestInvocations() {
         val commands = listOf("bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume")
-        for (parent in commands) {
+        val invocation = "0123456789abcdef0123456789abcdef"
+        val standalone = Regex("[a-f0-9]{32}")
+        for (command in commands) {
+            val parent = "$command/$invocation"
             assertTrue(ProgramStatus.failureId(parent).matches(Regex("$parent/[a-f0-9]{32}")))
+            assertTrue(ProgramStatus.failureId(command).matches(standalone))
         }
-        for (parent in listOf(null, "", "bktest/pool", "bktest/run/", "bktest/run\n", "BKTEST/run", "other/run")) {
-            assertTrue(ProgramStatus.failureId(parent).matches(Regex("[a-f0-9]{32}")))
+        val invalid = listOf(
+            null,
+            "",
+            "other/run/$invocation",
+            "bktest/exec/$invocation",
+            "bktest/pool/$invocation",
+            "bktest/run/${invocation.dropLast(1)}",
+            "bktest/run/${invocation}0",
+            "bktest/run/${invocation.uppercase()}",
+            "bktest/run/${invocation.dropLast(1)}g",
+            "bktest/run/$invocation/extra",
+            "bktest/run/$invocation\n"
+        )
+        for (parent in invalid) {
+            assertTrue(parent, ProgramStatus.failureId(parent).matches(standalone))
         }
     }
 

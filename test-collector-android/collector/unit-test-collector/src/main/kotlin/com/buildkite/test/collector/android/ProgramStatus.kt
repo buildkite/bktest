@@ -9,6 +9,7 @@ import java.util.UUID
 internal object ProgramStatus {
     private const val TITLE_BYTES = 192
     private val controls = Regex("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+")
+    private val invocation = Regex("bktest/(run|pool/(run|exec|consume))/[0-9a-f]{32}")
 
     fun enabled(env: Map<String, String> = System.getenv(), terminal: Boolean = System.console() != null): Boolean =
         when (env["BUILDKITE_PROGRAM_STATUS"]) {
@@ -19,10 +20,7 @@ internal object ProgramStatus {
 
     fun failureId(parent: String?): String {
         val id = UUID.randomUUID().toString().replace("-", "")
-        return when (parent) {
-            "bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume" -> "$parent/$id"
-            else -> id
-        }
+        return if (parent != null && invocation.matches(parent)) "$parent/$id" else id
     }
 
     fun report(name: String, reason: String) {

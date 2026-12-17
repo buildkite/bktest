@@ -70,10 +70,11 @@ For detailed instructions on setting up environment variables for different CI p
 
 Set `BUILDKITE_PROGRAM_STATUS=true` or `1` on the Gradle host to print an OSC 7501
 error beside each failed test's name. Each failed attempt gets its own marker,
-even if a retry passes. When `bktest` sets `BKTEST_PROGRAM_STATUS_PARENT_ID` to
-`bktest/run`, `bktest/pool/run`, `bktest/pool/exec` or `bktest/pool/consume`,
-the plugin nests failures under that command so they take precedence over its
-summary. Otherwise, the markers stand alone.
+even if a retry passes. The plugin nests failures under the current `bktest`
+invocation so they take precedence over its summary without affecting other runs.
+`BKTEST_PROGRAM_STATUS_PARENT_ID` must contain `bktest/run`, `bktest/pool/run`,
+`bktest/pool/exec` or `bktest/pool/consume` followed by `/` and exactly 32
+lowercase hexadecimal characters. Otherwise, the markers stand alone.
 
 Set `BUILDKITE_PROGRAM_STATUS=false` or `0` to disable markers. Without a boolean override, the plugin only
 reports outside CI and Buildkite when the JVM detects a console and `TERM` isn't
