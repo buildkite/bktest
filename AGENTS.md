@@ -9,15 +9,15 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 - Record each user-visible change in its project's `CHANGELOG.md`, if it has one, following [writing changelog entries](.agents/skills/writing-changelog-entries/SKILL.md).
 - Each project releases from its own tag, such as `test-collector-python/v1.10.0`, as [RELEASING.md](RELEASING.md) describes. Only maintainers push release tags or publish packages.
 
-## Job log failure markers (OSC 7501)
+## Test failure markers (OSC 7501)
 
-- Give each failed execution one navigation stop. Retries and parameterized cases get distinct IDs, even when names match. Multiple assertions in one attempt share a marker.
+- Emit one marker per failed test attempt. Give retries and parameterized cases distinct IDs, even when names match. Multiple assertions in one attempt share a marker.
 - Wrap the framework's existing failure block with `working` and `error` on the same ID. If the collector can't reliably bracket that output, mark one named line on stderr instead. Don't duplicate tracebacks or guess where another formatter's output ends.
-- Give each `bktest` invocation a fresh parent ID. Collectors nest their IDs under a valid `BKTEST_PROGRAM_STATUS_PARENT_ID` and use standalone IDs otherwise. This lets the log viewer prefer individual failures over that run's summary without hiding another run's failures.
-- For the CLI fallback, highlight the Failed Tests header through the last failed test. Keep skipped tests outside the range. When there are no named failures, mark only the diagnostic line.
+- Give each `bktest` test run a fresh parent ID (see [internal/programstatus](internal/programstatus)). Collectors nest their IDs under a valid `BKTEST_PROGRAM_STATUS_PARENT_ID` and use standalone IDs otherwise.
+- In the CLI summary, mark the range from the Failed Tests header through the last failed test. Exclude skipped tests. When there are no named failures, mark only the diagnostic line.
 - Respect `BUILDKITE_PROGRAM_STATUS` and check the stream receiving the marker before enabling it automatically. Keep markers out of machine-readable reports. A failed write must not change test outcomes, exit codes or uploads.
-- Bound marker metadata to a test name and short failure category. Truncate at UTF-8 boundaries and keep assertion values, captured output and backtraces out of metadata.
-- Verify real runner output with passing, failing, skipped and retried tests. In the job log, check the highlighted lines and failure navigation, including two consecutive runs where only one has collector markers. Decoding the sequences alone won't catch a misplaced highlight.
+- Limit collector marker metadata to a test name and short failure category. Truncate at UTF-8 boundaries and keep assertion values, captured output and backtraces out of metadata.
+- Capture real runner output for passing, failing, skipped and retried tests. Check marker IDs and placement against the surrounding text. Run the CLI twice and verify that each run uses a different parent ID.
 
 ## CLI
 
