@@ -27,7 +27,6 @@ const App = "bktest"
 // methods don't return errors. A nil Reporter does nothing.
 type Reporter struct {
 	mu       sync.Mutex
-	w        io.Writer
 	r        *osc7501.Reporter
 	id       string
 	finished bool
@@ -35,7 +34,7 @@ type Reporter struct {
 
 // New returns a Reporter that writes reports for the record id to w.
 func New(w io.Writer, id string) *Reporter {
-	return &Reporter{w: w, r: osc7501.NewReporter(w, App), id: id}
+	return &Reporter{r: osc7501.NewReporter(w, App), id: id}
 }
 
 func (r *Reporter) runsTests() bool {
@@ -120,9 +119,6 @@ func (r *Reporter) finish(rep osc7501.Report) {
 	}
 	r.finished = true
 	if rep.State == osc7501.StateError && r.runsTests() {
-		// End the last log group (often skipped tests) before the failure
-		// line. The unnamed section needs a space after the tildes.
-		_, _ = io.WriteString(r.w, "~~~ \n")
 		// Idle resets the working range without clearing collector errors.
 		_ = r.r.Idle(r.id)
 	}

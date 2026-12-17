@@ -199,7 +199,7 @@ func TestPoolSummaryReportsOnlyFinalFailuresAndErroredAttempts(t *testing.T) {
 		"\n\n- spec/b_spec.rb:\n  - Suite another failure (spec/b_spec.rb:35)",
 		"\n\n- Example fails (spec/example_spec.rb:40)\n",
 		"🚨 Errored Attempts:",
-		"- spec/missing_spec.rb[1:1] (attempt missing-attempt)",
+		"- spec/missing_spec.rb[1:1] (attempt missing-attempt)\n+++ Test run result\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary missing %q:\n%s", want, got)

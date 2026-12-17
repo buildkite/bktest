@@ -518,7 +518,12 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 			fmt.Printf("- %s\n", file)
 		}
 	}
-	fmt.Println("===================================================")
+	// Keep the failure diagnostic out of the last group, often skipped tests.
+	if status == runner.RunStatusFailed || status == runner.RunStatusError {
+		fmt.Println("+++ Test run result")
+	} else {
+		fmt.Println("===================================================")
+	}
 }
 
 func createTimestamp() string {

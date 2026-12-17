@@ -710,7 +710,7 @@ func printPoolSummary(w io.Writer, source *poolSource) {
 			}
 		}
 	}
-	fmt.Fprintln(w, "==========================================================")
+	fmt.Fprintln(w, "+++ Test run result")
 }
 
 func reportedTestDescription(test runner.ReportedTest) string {

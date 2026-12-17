@@ -86,7 +86,7 @@ func TestReporterLifecycle(t *testing.T) {
 	}
 }
 
-func TestRunFailureOutsideSkippedGroup(t *testing.T) {
+func TestRunFailureOnDiagnosticLine(t *testing.T) {
 	defer func() { std = nil }()
 	for _, id := range []string{"bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"} {
 		t.Run(id, func(t *testing.T) {
@@ -99,19 +99,16 @@ func TestRunFailureOutsideSkippedGroup(t *testing.T) {
 
 			var out bytes.Buffer
 			r := New(&out, id)
-			r.Working("Running tests")
-			out.WriteString("+++ Skipped by Test Engine:\n- skipped\n")
 			r.Finish(errors.New("exit status 1"), "1 failed")
 			out.WriteString("exit status 1\n")
-			_, line, ok := bytes.Cut(out.Bytes(), []byte("\n~~~ \n"))
-			if !ok || bytes.Count(line, []byte("\n")) != 1 {
-				t.Fatalf("expected one failure line outside the skipped group: %q", out.String())
+			if bytes.Count(out.Bytes(), []byte("\n")) != 1 {
+				t.Fatalf("expected one failure line: %q", out.String())
 			}
 			want := []osc7501.Report{
 				{State: "idle", ID: id, App: App, Progress: -1},
 				{State: "error", ID: id, App: App, Progress: -1, Msg: "1 failed"},
 			}
-			if diff := cmp.Diff(want, scan(t, line)); diff != "" {
+			if diff := cmp.Diff(want, scan(t, out.Bytes())); diff != "" {
 				t.Errorf("reports (-want +got):\n%s", diff)
 			}
 		})
