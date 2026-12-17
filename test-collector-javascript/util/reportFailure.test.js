@@ -37,8 +37,12 @@ test('gives each failed Jest attempt a distinct marker on its own named line', (
   expect(ids.size).toBe(3)
 })
 
-test.each(['bktest/run', 'bktest/pool/run', 'bktest/pool/exec', 'bktest/pool/consume'])(
-  'nests failed attempts under %s without merging retries', parent => {
+const invocation = '0123456789abcdef0123456789abcdef'
+const commands = ['bktest/run', 'bktest/pool/run', 'bktest/pool/exec', 'bktest/pool/consume']
+
+test.each(commands)(
+  'nests failed attempts under the %s invocation without merging retries', command => {
+    const parent = `${command}/${invocation}`
     process.env.BKTEST_PROGRAM_STATUS_PARENT_ID = parent
     reportFailure('adds', 'sum.js', 'failed', 1)
     const ids = write.mock.calls.map(([line]) => line.match(/:id=([^:]+):/)[1])
@@ -47,7 +51,12 @@ test.each(['bktest/run', 'bktest/pool/run', 'bktest/pool/exec', 'bktest/pool/con
   },
 )
 
-test.each(['bktest/pool', 'bktest/run/child', 'bktest/run\n', 'BKTEST/run', 'other/run', 'bktest/run:state=done'])(
+test.each([
+  ...commands,
+  `other/run/${invocation}`, `bktest/pool/${invocation}`, `BKTEST/run/${invocation}`,
+  `bktest/run/${invocation.slice(1)}`, `bktest/run/${invocation}0`, `bktest/run/${invocation.toUpperCase()}`,
+  `bktest/run/${invocation}/child`, `bktest/run/${invocation}\n`, `bktest/run/${invocation}:state=done`,
+])(
   'keeps the ID standalone for an unrecognized parent %j', parent => {
     process.env.BKTEST_PROGRAM_STATUS_PARENT_ID = parent
     reportFailure('adds')

@@ -1,7 +1,7 @@
 const { randomBytes } = require('crypto')
 const stripAnsi = require('strip-ansi')
 
-const parents = ['bktest/run', 'bktest/pool/run', 'bktest/pool/exec', 'bktest/pool/consume']
+const invocationID = /^bktest\/(?:run|pool\/(?:run|exec|consume))\/[0-9a-f]{32}$/
 
 function enabled() {
   const { BUILDKITE_PROGRAM_STATUS, CI, BUILDKITE, TERM } = process.env
@@ -23,7 +23,7 @@ module.exports = function reportFailure(name, file, status = 'failed', retries =
     // Assertion messages can contain diffs, captured output and credentials.
     const msg = Buffer.from(status === 'timedOut' ? 'Test timed out' : 'Test failed').toString('base64')
     const parent = process.env.BKTEST_PROGRAM_STATUS_PARENT_ID
-    const prefix = parents.includes(parent) ? `${parent}/` : ''
+    const prefix = invocationID.test(parent) ? `${parent}/` : ''
     for (let i = 0; i < failures; i++) {
       const id = prefix + randomBytes(16).toString('hex')
       // Cypress filters stderr on Linux unless the line starts with an indented label and colon.
