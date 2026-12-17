@@ -59,6 +59,8 @@ func (s snapshot) jestGlobals(root string) (map[string]string, bool) {
 		dir = "."
 	}
 	keys := []string{"runtime:node"}
+	// Babel also resolves configuration relative to each transformed source file.
+	patterns := []string{"**/.babelrc*", "**/.babelignore"}
 	files := []string{
 		"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
 		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc", ".babelignore",
@@ -68,19 +70,20 @@ func (s snapshot) jestGlobals(root string) (map[string]string, bool) {
 			keys = append(keys, "file:"+path.Join(dir, name))
 		}
 		base := globLiteral.ReplaceAllString(dir, `\$0`)
-		for _, name := range []string{"jest.config.*", "babel.config.*", ".babelrc.*"} {
-			pattern := path.Join(base, name)
-			id, matches := s.glob(pattern)
-			s.cache["glob:"+pattern] = id
-			keys = append(keys, "glob:"+pattern)
-			for _, match := range matches {
-				keys = append(keys, "file:"+match)
-			}
-		}
+		patterns = append(patterns, path.Join(base, "jest.config.*"), path.Join(base, "babel.config.*"))
 		if dir == "." {
 			break
 		}
 	}
+	for _, pattern := range patterns {
+		id, matches := s.glob(pattern)
+		s.cache["glob:"+pattern] = id
+		keys = append(keys, "glob:"+pattern)
+		for _, match := range matches {
+			keys = append(keys, "file:"+match)
+		}
+	}
+	keys = uniqueInputs(keys)
 	values := s.values(keys)
 	return values, len(values) == len(keys)
 }
@@ -167,7 +170,33 @@ func jestRecordDir(cmd *exec.Cmd) string {
 	return dir
 }
 
-func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, retry bool, reportPath string) {
+// Inline Jest configs can contain credentials and have no file to recheck.
+func jestConfigFile(args []string) (string, bool) {
+	for i, arg := range args {
+		flag, value, ok := strings.Cut(arg, "=")
+		if flag != "--config" && flag != "-c" {
+			continue
+		}
+		if !ok && i+1 < len(args) {
+			value = args[i+1]
+		}
+		if value == "" || strings.HasPrefix(strings.TrimSpace(value), "{") {
+			return "", false
+		}
+		file, err := filepath.Abs(value)
+		if err != nil {
+			return "", false
+		}
+		info, err := os.Stat(file)
+		if err != nil || !info.Mode().IsRegular() {
+			return "", false
+		}
+		return file, true
+	}
+	return "", true
+}
+
+func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, retry bool, reportPath string, args []string) {
 	// An unreadable report leaves expected executions missing and incomplete.
 	report, _ := jest.ReadReport(reportPath)
 	if !retry {
@@ -213,8 +242,16 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 		}
 	}
 	recorded, invalid := r.readJestRecords(dir)
+	config, resolved := jestConfigFile(args)
 	for path, d := range r.Dependencies {
 		count, expected := reported[path]
+		if expected {
+			if !resolved {
+				d.reasons = append(d.reasons, "unreadable_dependency")
+			} else if config != "" {
+				d.Files = append(d.Files, config)
+			}
+		}
 		if invalid || (expected && count == 0) || count != recorded[path] || report.NumRuntimeErrorTestSuites > runtimeErrors {
 			d.reasons = append(d.reasons, "no_record")
 		}

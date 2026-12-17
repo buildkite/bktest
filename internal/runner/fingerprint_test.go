@@ -131,6 +131,20 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	keys := slices.Collect(maps.Keys(before))
 	assert.Equal(t, before, FingerprintDependencies(root, keys))
 
+	require.NoError(t, os.Mkdir("src", 0755))
+	for _, name := range []string{".babelrc", ".babelignore"} {
+		file := "src/" + name
+		require.NoError(t, os.WriteFile(file, nil, 0600))
+		assert.NotEqual(t, before, FingerprintDependencies(root, keys), file)
+		updated := r.FingerprintJestDependencies(root)["b"]
+		require.Empty(t, updated.IncompleteReasons())
+		key := "file:packages/[app]/" + file
+		assert.Equal(t, emptyBlob, updated.Fingerprints[key])
+		require.NoError(t, os.WriteFile(file, []byte("changed"), 0600))
+		assert.NotEqual(t, updated.Fingerprints, FingerprintDependencies(root, slices.Collect(maps.Keys(updated.Fingerprints))))
+		require.NoError(t, os.Remove(file))
+	}
+
 	const ignore = "file:packages/[app]/.babelignore"
 	require.Equal(t, "absent", before[ignore])
 	require.NoError(t, os.WriteFile(".babelignore", nil, 0600))

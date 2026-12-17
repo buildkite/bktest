@@ -48,9 +48,11 @@ if (!retry) {
 }
 fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 `), 0600))
+	require.NoError(t, os.WriteFile("custom.cjs", nil, 0600))
+	require.NoError(t, os.WriteFile("retry.cjs", nil, 0600))
 	j, err := newBuiltin("jest", RunnerConfig{
-		TestCommand:      "node run.js {{resultPath}} {{testExamples}}",
-		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}}",
+		TestCommand:      "node run.js {{resultPath}} --config custom.cjs {{testExamples}}",
+		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}} -c=retry.cjs",
 		ResultPath:       "result.json",
 	})
 	require.NoError(t, err)
@@ -80,7 +82,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	}
 	assert.Empty(t, d.IncompleteReasons())
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
-	assert.Equal(t, []string{a, first, second}, d.Files)
+	assert.Equal(t, []string{a, filepath.Join(root, "custom.cjs"), first, filepath.Join(root, "retry.cjs"), second}, d.Files)
 	assert.Equal(t, []string{first, second}, d.Dirs)
 	assert.Equal(t, []string{first + "/*", second + "/*"}, d.Globs)
 	assert.Equal(t, 3.0, d.RecorderMS)
@@ -107,6 +109,8 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
 	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, keys))
 	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["file:custom.cjs"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["file:retry.cjs"])
 	partial := fingerprinted["b/same.js"]
 	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
 
@@ -133,4 +137,15 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		require.NoError(t, j.Run(r, cases, false))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[a].IncompleteReasons(), extra)
 	}
+
+	inline, err := newBuiltin("jest", RunnerConfig{
+		TestCommand: `node run.js {{resultPath}} --config='{"verbose":true}' {{testExamples}}`,
+		ResultPath:  "result.json",
+	})
+	require.NoError(t, err)
+	t.Setenv("EXTRA_RECORD", "")
+	r = NewRunResult(nil)
+	require.NoError(t, inline.Run(r, cases, false))
+	assert.Equal(t, []string{"unreadable_dependency"}, r.Dependencies[a].IncompleteReasons())
+	assert.Equal(t, []string{a, first}, r.Dependencies[a].Files)
 }
