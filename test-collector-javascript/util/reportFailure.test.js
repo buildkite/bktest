@@ -37,6 +37,24 @@ test('gives each failed Jest attempt a distinct marker on its own named line', (
   expect(ids.size).toBe(3)
 })
 
+test.each(['bktest/run', 'bktest/pool/run', 'bktest/pool/exec', 'bktest/pool/consume'])(
+  'nests failed attempts under %s without merging retries', parent => {
+    process.env.BKTEST_PROGRAM_STATUS_PARENT_ID = parent
+    reportFailure('adds', 'sum.js', 'failed', 1)
+    const ids = write.mock.calls.map(([line]) => line.match(/:id=([^:]+):/)[1])
+    expect(new Set(ids).size).toBe(2)
+    for (const id of ids) expect(id).toMatch(new RegExp(`^${parent}/[a-f0-9]{32}$`))
+  },
+)
+
+test.each(['bktest/pool', 'bktest/run/child', 'bktest/run\n', 'BKTEST/run', 'other/run', 'bktest/run:state=done'])(
+  'keeps the ID standalone for an unrecognized parent %j', parent => {
+    process.env.BKTEST_PROGRAM_STATUS_PARENT_ID = parent
+    reportFailure('adds')
+    expect(write.mock.calls[0][0]).toMatch(/:id=[a-f0-9]{32}:/)
+  },
+)
+
 test('strips controls and stops before a partial UTF-8 character at 192 bytes', () => {
   reportFailure(`\x1b[31mred\x1b[0m\r\n\x07\x9f${'x'.repeat(187)}🚀`)
   const line = write.mock.calls[0][0]

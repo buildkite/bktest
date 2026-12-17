@@ -1,6 +1,8 @@
 const { randomBytes } = require('crypto')
 const stripAnsi = require('strip-ansi')
 
+const parents = ['bktest/run', 'bktest/pool/run', 'bktest/pool/exec', 'bktest/pool/consume']
+
 function enabled() {
   const { BUILDKITE_PROGRAM_STATUS, CI, BUILDKITE, TERM } = process.env
   // Match bktest's strconv.ParseBool override, including invalid values falling through.
@@ -20,8 +22,10 @@ module.exports = function reportFailure(name, file, status = 'failed', retries =
     const encoded = bytes.toString('base64', 0, bytes.write(title))
     // Assertion messages can contain diffs, captured output and credentials.
     const msg = Buffer.from(status === 'timedOut' ? 'Test timed out' : 'Test failed').toString('base64')
+    const parent = process.env.BKTEST_PROGRAM_STATUS_PARENT_ID
+    const prefix = parents.includes(parent) ? `${parent}/` : ''
     for (let i = 0; i < failures; i++) {
-      const id = randomBytes(16).toString('hex')
+      const id = prefix + randomBytes(16).toString('hex')
       // Cypress filters stderr on Linux unless the line starts with an indented label and colon.
       process.stderr.write(`  FAIL: ${title}\x1b]7501;state=error:app=bktest-js:id=${id}:title=${encoded}:msg=${msg}\x1b\\\n`)
     }
