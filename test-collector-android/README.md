@@ -26,7 +26,7 @@ In your app-level build.gradle.kts, add the following plugin:
 
 ```
 plugins {
-    id("com.buildkite.test-collector-android.unit-test-collector-plugin").version("0.4.1")
+    id("com.buildkite.test-collector-android.unit-test-collector-plugin").version("0.5.0")
 }
 ```
 
@@ -39,7 +39,7 @@ In your app-level build.gradle.kts file,
 Add the following dependency:
 
 ```
-androidTestImplementation("com.buildkite.test-collector-android:instrumented-test-collector:0.4.1")
+androidTestImplementation("com.buildkite.test-collector-android:instrumented-test-collector:0.5.0")
 ```
 
 Again, in your app-level build.gradle.kts file, instruct Gradle to use your test collector and pass analytics token argument:
