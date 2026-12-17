@@ -21,6 +21,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/git"
 	"github.com/buildkite/bktest/v3/internal/otlprelay"
 	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/buildkite/bktest/v3/internal/programstatus"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/version"
 	"github.com/google/go-cmp/cmp"
@@ -29,6 +30,44 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 )
+
+// Job logs combine the report on stdout with status records on stderr.
+func captureJobLog(t *testing.T, command string) string {
+	t.Helper()
+	output, err := os.CreateTemp(t.TempDir(), "log")
+	require.NoError(t, err)
+	t.Setenv("BUILDKITE_PROGRAM_STATUS", "true")
+	t.Setenv("BKTEST_PROGRAM_STATUS_PARENT_ID", "")
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = output, output
+	programstatus.Init(command)
+	t.Cleanup(func() {
+		os.Stdout, os.Stderr = stdout, stderr
+		output.Close()
+		t.Setenv("BUILDKITE_PROGRAM_STATUS", "false")
+		programstatus.Init(command)
+	})
+	return output.Name()
+}
+
+func TestFailureRangeEndsBeforeSkippedTests(t *testing.T) {
+	logPath := captureJobLog(t, "bktest/run")
+	result := runner.NewRunResult(nil)
+	result.RecordTestResult(testCase("one"), runner.TestStatusFailed)
+	result.RecordTestResult(testCase("two"), runner.TestStatusFailed)
+	result.RecordTestResult(testCase("three"), runner.TestStatusSkipped)
+	err := errors.New("exit status 1")
+	programstatus.Working("Running tests")
+	printReport(*result, nil, "RSpec", err, runStatusMessage(*result, err))
+	programstatus.Finish(err, "")
+
+	data, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "state=idle")
+	assert.Equal(t, 1, bytes.Count(data, []byte("state=error")))
+	parent := os.Getenv("BKTEST_PROGRAM_STATUS_PARENT_ID")
+	assert.Regexp(t, `\+\+\+ Failed Tests:\n-  \w+\n-  \w+\x1b\]7501;state=error:id=`+parent+`:[^\n]+\n\n\+\+\+ Skipped by RSpec:`, string(data))
+}
 
 func TestStartOTLPRelayWiresTestEnvironmentAndOIDCForwarding(t *testing.T) {
 	t.Setenv("BUILDKITE_ANALYTICS_KEY", "custom-run-key")

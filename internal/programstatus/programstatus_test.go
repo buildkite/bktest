@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"testing"
 
 	"github.com/buildkite/osc7501"
@@ -72,12 +73,12 @@ func TestReporterLifecycle(t *testing.T) {
 			r.Working("later")
 
 			want := []osc7501.Report{
-				{State: "working", ID: "bktest/run", App: App, Progress: -1, Msg: "Running tests"},
+				{State: "working", ID: r.id, App: App, Progress: -1, Msg: "Running tests"},
 			}
 			if tt.err != nil {
-				want = append(want, osc7501.Report{State: "idle", ID: "bktest/run", App: App, Progress: -1})
+				want = append(want, osc7501.Report{State: "idle", ID: r.id, App: App, Progress: -1})
 			}
-			tt.want.ID, tt.want.App, tt.want.Progress = "bktest/run", App, -1
+			tt.want.ID, tt.want.App, tt.want.Progress = r.id, App, -1
 			want = append(want, tt.want)
 			if diff := cmp.Diff(want, scan(t, out.Bytes())); diff != "" {
 				t.Errorf("reports (-want +got):\n%s", diff)
@@ -86,30 +87,20 @@ func TestReporterLifecycle(t *testing.T) {
 	}
 }
 
-func TestRunFailureOnDiagnosticLine(t *testing.T) {
+func TestRunParentID(t *testing.T) {
 	defer func() { std = nil }()
 	for _, id := range []string{"bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"} {
 		t.Run(id, func(t *testing.T) {
 			t.Setenv("BUILDKITE_PROGRAM_STATUS", "true")
 			t.Setenv("BKTEST_PROGRAM_STATUS_PARENT_ID", "")
 			Init(id)
-			if got := os.Getenv("BKTEST_PROGRAM_STATUS_PARENT_ID"); got != id {
-				t.Errorf("parent ID = %q, want %q", got, id)
+			parent := os.Getenv("BKTEST_PROGRAM_STATUS_PARENT_ID")
+			if parent != std.id || !regexp.MustCompile("^"+id+"/[0-9a-f]{32}$").MatchString(parent) {
+				t.Errorf("parent ID = %q, reporter ID = %q", parent, std.id)
 			}
-
-			var out bytes.Buffer
-			r := New(&out, id)
-			r.Finish(errors.New("exit status 1"), "1 failed")
-			out.WriteString("exit status 1\n")
-			if bytes.Count(out.Bytes(), []byte("\n")) != 1 {
-				t.Fatalf("expected one failure line: %q", out.String())
-			}
-			want := []osc7501.Report{
-				{State: "idle", ID: id, App: App, Progress: -1},
-				{State: "error", ID: id, App: App, Progress: -1, Msg: "1 failed"},
-			}
-			if diff := cmp.Diff(want, scan(t, out.Bytes())); diff != "" {
-				t.Errorf("reports (-want +got):\n%s", diff)
+			Init(id)
+			if os.Getenv("BKTEST_PROGRAM_STATUS_PARENT_ID") == parent {
+				t.Errorf("second run reused %q", parent)
 			}
 		})
 	}
@@ -123,8 +114,8 @@ func TestReporterInterrupted(t *testing.T) {
 	r.Finish(errors.New("later"), "")
 
 	want := []osc7501.Report{
-		{State: "working", ID: "bktest/run", App: App, Progress: -1, Msg: "Running tests"},
-		{State: "idle", ID: "bktest/run", App: App, Progress: -1},
+		{State: "working", ID: r.id, App: App, Progress: -1, Msg: "Running tests"},
+		{State: "idle", ID: r.id, App: App, Progress: -1},
 	}
 	if diff := cmp.Diff(want, scan(t, out.Bytes())); diff != "" {
 		t.Errorf("reports (-want +got):\n%s", diff)

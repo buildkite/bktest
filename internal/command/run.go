@@ -124,13 +124,13 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	// the build can cascade to failing before this job actually exits.
 	promiseFailureIfNeeded(ctx, cfg, runResult)
 
-	printReport(runResult, testPlan.SkippedTests, testRunner.Name())
+	err = runOutcome(testRunner.Name(), runResult, runErr)
+	statusMsg := runStatusMessage(runResult, err)
+	printReport(runResult, testPlan.SkippedTests, testRunner.Name(), err, statusMsg)
 	if !testPlan.Fallback {
 		sendMetadata(ctx, apiClient, cfg, timeline, runResult.Statistics())
 	}
 
-	err = runOutcome(testRunner.Name(), runResult, runErr)
-	statusMsg := runStatusMessage(runResult, err)
 	if !assignedTests && err == nil {
 		statusMsg = "No tests to run"
 	}
@@ -416,7 +416,7 @@ func makePromiseFailureCommand(ctx context.Context, cfg *config.Config, exitStat
 	return cmd
 }
 
-func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.TestCase, runnerName string) {
+func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.TestCase, runnerName string, runErr error, statusMsg string) {
 	status := runResult.Status()
 	if status == runner.RunStatusUnknown {
 		return
@@ -424,6 +424,7 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 
 	fmt.Println("+++ ========== Buildkite Test Engine Report  ==========")
 
+	failedTests := runResult.FailedTests()
 	switch status {
 	case runner.RunStatusPassed:
 		if len(runResult.FailedMutedTests()) > 0 {
@@ -432,7 +433,7 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 			fmt.Println("✅ All tests passed.")
 		}
 	case runner.RunStatusFailed:
-		if len(runResult.FailedTests()) == 0 && len(runResult.NotRunTests()) > 0 {
+		if len(failedTests) == 0 && len(runResult.NotRunTests()) > 0 {
 			fmt.Println("❌ Some tests failed to run.")
 		} else {
 			fmt.Println("❌ Some tests failed.")
@@ -474,12 +475,15 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 			}
 		}
 
-		failedTests := runResult.FailedTests()
 		if len(failedTests) > 0 {
 			fmt.Println("")
 			fmt.Println("+++ Failed Tests:")
-			for _, failedTests := range runResult.FailedTests() {
-				fmt.Printf("- %s %s\n", failedTests.Scope, failedTests.Name)
+			for i, test := range failedTests {
+				fmt.Printf("- %s %s", test.Scope, test.Name)
+				if runErr != nil && i == len(failedTests)-1 {
+					programstatus.FailedTests(statusMsg)
+				}
+				fmt.Println()
 			}
 		}
 
@@ -519,7 +523,7 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 		}
 	}
 	// Keep the failure diagnostic out of the last group, often skipped tests.
-	if status == runner.RunStatusFailed || status == runner.RunStatusError {
+	if runErr != nil && len(failedTests) == 0 {
 		fmt.Println("+++ Test run result")
 	} else {
 		fmt.Println("===================================================")
