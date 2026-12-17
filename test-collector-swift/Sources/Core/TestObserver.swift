@@ -120,9 +120,13 @@ final class TestObserver: NSObject, XCTestObservation {
       executionID = nil
       test = nil
     }
-    guard let executionID = self.executionID, var test = self.test else { return }
+    guard var test = self.test else { return }
 
     test.result = testCase.result
+    if test.result == .failed {
+      ProgramStatus.reportFailure(test)
+    }
+    guard let executionID = self.executionID else { return }
     self.telemetry?.finishExecution(executionID, test: test, tags: tags)
   }
 

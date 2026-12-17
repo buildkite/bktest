@@ -190,6 +190,29 @@ in the same way.
 
 The same key value pair can be specified in your main bundle's `info.plist` file if you would rather specify it there. Note variables in the environment take precedent over those in the `info.plist` file.
 
+#### Failure markers in job logs
+
+To jump to individual failures in job logs that support OSC 7501, also map
+`BUILDKITE_PROGRAM_STATUS` to `$(BUILDKITE_PROGRAM_STATUS)`. When using `bktest`,
+map `BKTEST_PROGRAM_STATUS_PARENT_ID` the same way so the log can show individual
+failures in place of the command summary. Forward the value from `bktest` rather
+than setting it yourself. Each invocation needs a unique ID. With versions of
+`bktest` that don't supply one, failure markers remain standalone.
+
+Alternatively, pass both settings to the test runner when invoking `xcodebuild`:
+
+```bash
+TEST_RUNNER_BUILDKITE_PROGRAM_STATUS="$BUILDKITE_PROGRAM_STATUS" \
+TEST_RUNNER_BKTEST_PROGRAM_STATUS_PARENT_ID="${BKTEST_PROGRAM_STATUS_PARENT_ID:-}" \
+  xcodebuild test -scheme MyProject -parallel-testing-enabled NO
+```
+
+Xcode's parallel runner hides test process stderr, including the markers.
+Each failed execution produces one named line, even if several assertions
+fail. Set `BUILDKITE_PROGRAM_STATUS=true` to enable markers or `false` to
+disable them. By default, the collector emits markers only when stderr is a
+terminal outside CI and Buildkite and `TERM` is not `dumb`.
+
 ### Step 3.5 (Optional)
 
 When using the default endpoint, only the analytics token is required. Supported
