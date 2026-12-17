@@ -30,17 +30,24 @@ let decode (line: string) =
     fields.Groups[1].Value, text 2, text 3
 
 [<Fact>]
-let ``only exact bktest command IDs parent failure markers`` () =
+let ``only recognized bktest invocations parent failure markers`` () =
     let check parent prefix =
         let lines = ResizeArray<string>()
         ProgramStatus.report lines.Add parent "Row(1)" "Error" None
         let id, _, _ = decode (Assert.Single lines)
         Assert.Matches("^" + prefix + "[a-f0-9]{32}$", id)
 
-    for parent in [ "bktest/run"; "bktest/pool/run"; "bktest/pool/exec"; "bktest/pool/consume" ] do
+    let invocation = "0123456789abcdef0123456789abcdef"
+    for command in [ "bktest/run"; "bktest/pool/run"; "bktest/pool/exec"; "bktest/pool/consume" ] do
+        check command ""
+        let parent = command + "/" + invocation
         check parent (parent + "/")
 
-    for parent in [ null; ""; "bktest/plan"; "bktest/Run"; "bktest/run "; "bktest/pool/run/extra" ] do
+    for parent in
+        [ null; ""; "bktest/plan/" + invocation; "bktest/Run/" + invocation
+          "bktest/run/" + invocation.Substring(1); "bktest/run/" + invocation + "0"
+          "bktest/run/" + invocation.ToUpperInvariant(); "bktest/run/" + invocation.Replace('a', 'g')
+          "bktest/run/" + invocation + "\n"; "bktest/pool/run/" + invocation + "/extra" ] do
         check parent ""
 
 [<Fact>]
@@ -62,7 +69,8 @@ type private Rows() =
 let ``the sink marks each matched failure once and submits all results at assembly finish`` () =
     let lines = ResizeArray<string>()
     let submissions = ResizeArray<Payload.Payload>()
-    let sink = Sink.Collector(Payload.Init None, ProgramStatus.report lines.Add "bktest/run", submissions.Add) :> IMessageSink
+    let parent = "bktest/run/0123456789abcdef0123456789abcdef"
+    let sink = Sink.Collector(Payload.Init None, ProgramStatus.report lines.Add parent, submissions.Add) :> IMessageSink
     let send message = Assert.True(sink.OnMessage message)
     let assembly = Sdk.TestAssembly(Sdk.ReflectionAssemblyInfo(typeof<Rows>.Assembly))
     let collection = Sdk.TestCollection(assembly, null, "Rows")

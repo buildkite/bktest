@@ -34,9 +34,10 @@ module internal ProgramStatus =
                 | None -> ""
             let execution = Guid.NewGuid().ToString("N")
             let id =
-                match parent with
-                | "bktest/run" | "bktest/pool/run" | "bktest/pool/exec" | "bktest/pool/consume" -> $"{parent}/{execution}"
-                | _ -> execution
+                if not (isNull parent) && Regex.IsMatch(parent, @"\Abktest/(run|pool/(run|exec|consume))/[0-9a-f]{32}\z") then
+                    $"{parent}/{execution}"
+                else
+                    execution
             let marker = $"\u001b]7501;state=error:id={id}:app=xunit:title={encode title}:msg={encode msg}\u001b\\"
             write $"{marker}Failed {title}{source}{Environment.NewLine}"
         with
