@@ -66,6 +66,32 @@ you can pass extra information to the test-collector to enrich the reports. Thes
 
 For detailed instructions on setting up environment variables for different CI platforms, see the [CI Environment Variables Setup](CI_CONFIGURATION.md) document.
 
+## Test failure markers
+
+Set `BUILDKITE_PROGRAM_STATUS=true` or `1` on the Gradle host to print an OSC 7501
+error beside each failed test's name. Each failed attempt gets its own marker,
+even if a retry passes. These markers leave the `bktest` command summary intact.
+Set `false` or `0` to disable them. Without a boolean override, the plugin only
+reports outside CI and Buildkite when the JVM detects a console and `TERM` isn't
+`dumb`. Gradle daemons often have no console.
+
+Unit tests need only the configured plugin from step 3. For connected Android
+tests, use both collectors and add this to the app's `build.gradle.kts`:
+
+```kotlin
+android.defaultConfig {
+    testInstrumentationRunnerArguments.putAll(buildkiteTestAnalytics.programStatusArguments)
+}
+```
+
+When enabled, the plugin passes a run ID to instrumentation. The device listener
+writes one file containing the class and method per failed execution to
+`additionalTestOutputDir`. Keep `android.enableAdditionalTestOutput` enabled
+(the default in Android Gradle Plugin 8.2.2). After `connectedDebugAndroidTest`
+or another connected variant finishes, a Gradle finalizer reads that run's files
+from `build/outputs/connected_android_test_additional_output` and prints the
+markers on host stderr. Running instrumentation directly with `adb` skips this step.
+
 ## 🏷 Tags
 
 [Tags](https://buildkite.com/docs/test-engine/test-suites/tags) are key-value pairs that add dimensions to your test execution metadata, allowing you to filter, aggregate, and compare results in Test Engine.
