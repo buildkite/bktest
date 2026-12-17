@@ -43,13 +43,13 @@ def pytest_configure(config):
 
     tags = env_builder.worker_id_tag()
     payload = Payload.init(env, tags=tags)
-    plugin = BuildkitePlugin(payload, rootpath=config.rootpath)
+    xdist_enabled, is_xdist_worker = _xdist_role(config)
+    plugin = BuildkitePlugin(payload, rootpath=config.rootpath, is_worker=is_xdist_worker)
     setattr(config, '_buildkite', plugin)
     config.pluginmanager.register(plugin)
 
     # The xdist controller only replays its workers' reports; the workers
     # upload (JSON or OTel) for themselves.
-    xdist_enabled, is_xdist_worker = _xdist_role(config)
     if not xdist_enabled or is_xdist_worker:
         otel = otel_plugin.build(os.environ, env, tags, plugin)
         if otel is not None:

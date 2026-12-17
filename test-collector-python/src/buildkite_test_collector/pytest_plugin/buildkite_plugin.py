@@ -10,6 +10,7 @@ from filelock import FileLock
 from ..collector.payload import TestData, TestResultFailed
 from .logger import logger
 from .failure_reasons import failure_reasons
+from .program_status import report_failure
 
 if TYPE_CHECKING:
     from .otel.plugin import OTelPlugin
@@ -33,12 +34,12 @@ def _is_subtest_report(report):
 class BuildkitePlugin:
     """Buildkite test collector plugin for Pytest"""
 
-    # 8 attributes of tracking state seems reasonable for this plugin
     # pylint: disable=too-many-instance-attributes
 
-    def __init__(self, payload, rootpath=None):
+    def __init__(self, payload, rootpath=None, *, is_worker: bool = False):
         self.payload = payload
         self.rootpath = rootpath
+        self.is_worker = is_worker
         self.in_flight = {}
         self.spans = {}
         # Tracks nodeids whose in-flight result was set to failed by a
@@ -337,6 +338,10 @@ class BuildkitePlugin:
         test_data = test_data.finish()
         logger.debug('-> finalize_test nodeid=%s duration=%s', nodeid, test_data.history.duration)
         self.payload = self.payload.push_test_data(test_data)
+        # Only the controller writes to the log when xdist replays worker reports.
+        if not self.is_worker and isinstance(test_data.result, TestResultFailed):
+            reason = "Subtest failed" if nodeid in self._failed_by_subtest else "Test failed"
+            report_failure(test_data.id, nodeid, reason)
         if self.otel is not None:
             self.otel.finalized(nodeid, test_data)
 
