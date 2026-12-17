@@ -34,7 +34,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	// The API checks the signed job claims against the suite's default branch.
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	if cfg.JobID == "" || cfg.Branch == "" || cfg.Branch != os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH") ||
+	if cfg.JobID == "" || cfg.Branch == "" ||
 		(source != "webhook" && source != "schedule") || os.Getenv("BUILDKITE_TAG") != "" || (pr != "" && pr != "false") {
 		return nil
 	}

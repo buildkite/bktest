@@ -64,7 +64,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
 		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
 		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", ""},
-		{"other branch", 0, 0, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
+		{"API accepts a different pipeline default", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
 		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
 		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},
 		{"manual", 0, 0, "BUILDKITE_SOURCE", "ui"},
