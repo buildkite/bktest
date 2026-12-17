@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v2.18.0
+
 * Add a separate OSC 7501 marker for each failed RSpec example, Minitest test
   or Cucumber scenario so you can jump to each failure in supported logs.
 
