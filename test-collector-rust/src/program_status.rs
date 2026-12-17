@@ -30,6 +30,13 @@ pub fn report_failure(event: &Event) {
     let title = BASE64_STANDARD.encode(&name[..name.floor_char_boundary(192)]);
     let msg = BASE64_STANDARD.encode("Test failed");
     let id = Uuid::new_v4().simple();
+    let id = match env::var("BKTEST_PROGRAM_STATUS_PARENT_ID").as_deref() {
+        Ok(
+            parent
+            @ ("bktest/run" | "bktest/pool/run" | "bktest/pool/exec" | "bktest/pool/consume"),
+        ) => format!("{parent}/{id}"),
+        _ => id.to_string(),
+    };
     // Keep the marker on a visible line even when stdout goes to another tool.
     let line = format!("\x1b]7501;state=error:id={id}:app=rust:title={title}:msg={msg}\x1b\\test {name} ... FAILED\n");
     let _ = stderr().write_all(line.as_bytes());

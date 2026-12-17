@@ -66,6 +66,42 @@ fn marks_only_failed_executions_on_named_stderr_lines() {
 }
 
 #[test]
+fn nests_failures_only_under_known_bktest_commands() {
+    for (parent, prefix) in [
+        ("bktest/run", "bktest/run/"),
+        ("bktest/pool/run", "bktest/pool/run/"),
+        ("bktest/pool/exec", "bktest/pool/exec/"),
+        ("bktest/pool/consume", "bktest/pool/consume/"),
+        ("bktest/run/", ""),
+        ("bktest/run ", ""),
+        ("bktest/plan", ""),
+        ("bktest/run:state=done", ""),
+        ("", ""),
+    ] {
+        let stderr = collect(
+            STREAM,
+            &[
+                ("CI", "1"),
+                ("BUILDKITE_PROGRAM_STATUS", "true"),
+                ("BKTEST_PROGRAM_STATUS_PARENT_ID", parent),
+            ],
+        );
+        let ids: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("\x1b]7501;state=error:id="))
+            .map(|line| line.split_once(':').unwrap().0)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        for id in ids {
+            let leaf = id.strip_prefix(prefix).unwrap();
+            assert_eq!(leaf.len(), 32);
+            assert!(leaf.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+    }
+}
+
+#[test]
 fn omits_markers_in_ci_unless_enabled() {
     for vars in [
         vec![("CI", "1")],
