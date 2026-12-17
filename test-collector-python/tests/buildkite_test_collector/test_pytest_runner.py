@@ -244,8 +244,9 @@ def test_runs_every_batch_in_one_pytest_session(harness):
     output, _ = process.communicate(timeout=60)
 
     assert process.returncode == 0, output
-    assert output.count("\x1b]7501;") == 1
-    assert "\x1b\\FAILED test_a.py::test_flaky\n" in output
+    assert output.count("\x1b]7501;state=working:") == 1
+    assert output.count("\x1b]7501;state=error:") == 1
+    assert "\x1b\\___" in output
     assert "[buildkite-pytest] Running batch b_2:" in output
     assert "[buildkite-pytest]   test_a.py::test_flaky" in output
 

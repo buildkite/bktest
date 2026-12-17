@@ -10,9 +10,9 @@ from filelock import FileLock
 from ..collector.payload import TestData, TestResultFailed
 from .logger import logger
 from .failure_reasons import failure_reasons
-from .program_status import report_failure
 
 if TYPE_CHECKING:
+    from .program_status import FailureMarkers
     from .otel.plugin import OTelPlugin
 
 
@@ -36,10 +36,10 @@ class BuildkitePlugin:
 
     # pylint: disable=too-many-instance-attributes
 
-    def __init__(self, payload, rootpath=None, *, is_worker: bool = False):
+    def __init__(self, payload, rootpath=None, *, markers: Optional["FailureMarkers"] = None):
         self.payload = payload
         self.rootpath = rootpath
-        self.is_worker = is_worker
+        self.markers = markers
         self.in_flight = {}
         self.spans = {}
         # Tracks nodeids whose in-flight result was set to failed by a
@@ -171,6 +171,8 @@ class BuildkitePlugin:
     def pytest_runtest_logreport(self, report):
         """pytest_runtest_logreport hook callback to get test outcome after test call"""
         logger.debug('hook=pytest_runtest_logreport nodeid=%s when=%s', report.nodeid, report.when)
+        if self.markers and report.failed:
+            self.markers.remember(report)
 
         # Handle SubtestReport objects (pytest>=9.0 built-in subtests).
         #
@@ -338,10 +340,8 @@ class BuildkitePlugin:
         test_data = test_data.finish()
         logger.debug('-> finalize_test nodeid=%s duration=%s', nodeid, test_data.history.duration)
         self.payload = self.payload.push_test_data(test_data)
-        # Only the controller writes to the log when xdist replays worker reports.
-        if not self.is_worker and isinstance(test_data.result, TestResultFailed):
-            reason = "Subtest failed" if nodeid in self._failed_by_subtest else "Test failed"
-            report_failure(test_data.id, nodeid, reason)
+        if self.markers:
+            self.markers.finalize(nodeid, test_data, nodeid in self._failed_by_subtest)
         if self.otel is not None:
             self.otel.finalized(nodeid, test_data)
 

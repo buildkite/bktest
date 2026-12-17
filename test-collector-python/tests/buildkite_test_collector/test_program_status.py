@@ -7,12 +7,15 @@ import subprocess
 import sys
 from base64 import b64decode
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 
-from buildkite_test_collector.pytest_plugin.program_status import report_failure
+from buildkite_test_collector.collector.payload import TestData
+from buildkite_test_collector.pytest_plugin.program_status import FailureMarkers, enabled as status_enabled
 from otel_harness import OTLPReceiver, otel_env
+
+OSC = re.compile(r"\x1b\]7501;state=(working|error):id=([a-f0-9]{32}):app=pytest:"
+                 r"title=([^:]+):msg=([^\x1b]+)\x1b\\")
 
 
 @pytest.mark.parametrize("args", [[], ["-n", "2"]], ids=["serial", "xdist"])
@@ -50,16 +53,19 @@ def test_retry(request):
     run = subprocess.run([sys.executable, "-m", "pytest", "--json=results.json", *args],
                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 1, run.stdout + run.stderr
-    assert "\x1b]7501;" not in run.stdout
-    assert run.stderr.count("\x1b]7501;") == 3
-    markers = re.findall(r"\x1b\]7501;state=error:id=([a-f0-9]{32}):app=pytest:"
-                         r"title=([^:]+):msg=([^\x1b]+)\x1b\\FAILED (.*)\n", run.stderr)
-    assert len({identifier for identifier, *_ in markers}) == 3
-    assert sorted(line for *_, line in markers) == [
+    assert run.stderr.count("\x1b]7501;") == 1
+    assert "\x1b\\FAILED test_cases.py::test_retry\n" in run.stderr
+    native = OSC.findall(run.stdout)
+    assert [m[0] for m in native] == ["working", "error", "working", "error"]
+    assert native[0][1:] == native[1][1:]
+    assert native[2][1:] == native[3][1:]
+    markers = native[1::2] + OSC.findall(run.stderr)
+    assert len({m[1] for m in markers}) == 3
+    assert sorted(b64decode(m[2], validate=True).decode() for m in markers) == [
         "test_cases.py::test_both[42]", "test_cases.py::test_parts", "test_cases.py::test_retry",
     ]
-    for _, title, message, line in markers:
-        assert b64decode(title, validate=True).decode() == line
+    for state, _, _, message in markers:
+        assert state == "error"
         assert b64decode(message, validate=True) in (b"Test failed", b"Subtest failed")
     results = json.loads((tmp_path / "results.json").read_text())
     assert sorted((r["name"], r["result"]) for r in results) == [
@@ -72,10 +78,52 @@ def test_retry(request):
         ]
 
 
-def test_title_is_one_line_of_at_most_192_bytes(monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("args", [["--tb=short"], ["--tb=long"], ["--tb=native"],
+                                  ["--tb=no"], ["--tb=line"], ["--no-summary"], ["-p", "no:terminal"]])
+def test_native_blocks_or_single_line_fallback(tmp_path: Path, args: list[str]) -> None:
+    (tmp_path / "test_blocks.py").write_text('''
+import pytest
+
+@pytest.fixture
+def broken():
+    raise RuntimeError("setup error")
+
+def test_setup(broken): pass
+def test_body(): assert False
+''')
+
+    def run(value: str) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run([sys.executable, "-m", "pytest", *args], cwd=tmp_path,
+                                env=dict(os.environ, BUILDKITE_PROGRAM_STATUS=value),
+                                capture_output=True, text=True, timeout=60)
+        assert result.returncode == 1, result.stdout + result.stderr
+        return result
+
+    marked = run("true")
+    if args[0] not in ("--tb=short", "--tb=long", "--tb=native"):
+        assert "\x1b]7501;" not in marked.stdout
+        assert marked.stderr.count("\x1b]7501;") == 2
+        for name in ("test_setup", "test_body"):
+            assert f"\x1b\\FAILED test_blocks.py::{name}\n" in marked.stderr
+        return
+
+    plain = run("0")
+    assert "\x1b]7501;" not in plain.stdout + plain.stderr + marked.stderr
+    assert re.sub(r"\d+\.\d+s", "", OSC.sub("", marked.stdout)) == re.sub(
+        r"\d+\.\d+s", "", plain.stdout)
+    starts = list(OSC.finditer(marked.stdout))
+    assert len(starts) == 4
+    for start, end in (starts[:2], starts[2:]):
+        assert start[1] == "working" and end[1] == "error" and start[2] == end[2]
+        assert marked.stdout[start.start()-1] == "\n"
+        assert marked.stdout[start.end():].startswith("___")
+        assert marked.stdout[end.start()-1] != "\n" and marked.stdout[end.end()] == "\n"
+        assert marked.stdout[end.end()+1:].startswith("===")
+
+
+def test_title_is_one_line_of_at_most_192_bytes(failed_test: TestData,
                                                 capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("BUILDKITE_PROGRAM_STATUS", "true")
-    report_failure(uuid4(), "a\n\x1b" + "é" * 100, "Test failed")
+    FailureMarkers().finalize("a\n\x1b" + "é" * 100, failed_test, False)
     output = capsys.readouterr().err
     title = output.split(":title=")[1].split(":")[0]
     assert b64decode(title).decode() == "a  " + "é" * 94
@@ -91,7 +139,7 @@ def test_title_is_one_line_of_at_most_192_bytes(monkeypatch: pytest.MonkeyPatch,
     ("false", "", "", "xterm", True, False),
     ("invalid", "", "", "xterm", True, True),
 ])
-def test_terminal_defaults(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+def test_terminal_defaults(monkeypatch: pytest.MonkeyPatch,
                            override: str | None, ci: str, buildkite: str, term: str,
                            tty: bool, enabled: bool) -> None:
     monkeypatch.delenv("BUILDKITE_PROGRAM_STATUS", raising=False)
@@ -101,5 +149,4 @@ def test_terminal_defaults(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captu
     monkeypatch.setenv("BUILDKITE", buildkite)
     monkeypatch.setenv("TERM", term)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: tty)
-    report_failure(uuid4(), "test.py::test_example", "Test failed")
-    assert bool(capsys.readouterr().err) == enabled
+    assert status_enabled() == enabled
