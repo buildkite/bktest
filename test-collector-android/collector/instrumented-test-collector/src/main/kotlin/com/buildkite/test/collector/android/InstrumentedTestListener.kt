@@ -8,6 +8,8 @@ import com.buildkite.test.collector.android.tracer.TestObserver
 import org.junit.runner.Description
 import org.junit.runner.notification.Failure
 import org.junit.runner.notification.RunListener
+import java.io.File
+import java.util.UUID
 
 /**
  * Listens to instrumented test events and collects test details.
@@ -19,7 +21,9 @@ import org.junit.runner.notification.RunListener
  */
 internal class InstrumentedTestListener(
     private val testUploader: TestDataUploader,
-    private val testObserver: TestObserver
+    private val testObserver: TestObserver,
+    private val outputDirectory: File?,
+    private val runId: String?
 ) : RunListener() {
     private val testCollection: MutableList<TestDetails> = mutableListOf()
 
@@ -41,8 +45,16 @@ internal class InstrumentedTestListener(
     override fun testFinished(testDescription: Description) {
         testObserver.endTest()
 
+        val directory = outputDirectory
         if (testObserver.outcome != TestOutcome.Failed) {
             testObserver.recordSuccess()
+        } else if (directory != null && runId != null) {
+            // Gradle pulls additional test output from the device even when the task fails.
+            runCatching {
+                directory.mkdirs()
+                File(directory, "bk-failure-$runId-${UUID.randomUUID()}")
+                    .writeText("${testDescription.className}.${testDescription.methodName}")
+            }
         }
 
         addTestDetailsToCollection(test = testDescription)
