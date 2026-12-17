@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Jump to each failed XCTest execution in job logs that support OSC 7501, even when several assertions fail in one test.
+
 ## 2.0.0-beta.5
 
 - Send XCTest bundle and runtime-class facts on Apple test roots so Test Engine can derive class-level Xcode selectors; explicit selector tags still override.
