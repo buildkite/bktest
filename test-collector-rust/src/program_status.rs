@@ -17,6 +17,19 @@ pub fn enabled() -> bool {
         && env::var("TERM").as_deref() != Ok("dumb")
 }
 
+fn valid_parent(parent: &str) -> bool {
+    let Some((command, invocation)) = parent.rsplit_once('/') else {
+        return false;
+    };
+    matches!(
+        command,
+        "bktest/run" | "bktest/pool/run" | "bktest/pool/exec" | "bktest/pool/consume"
+    ) && invocation.len() == 32
+        && invocation
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn report_failure(event: &Event) {
     let Event::Test {
         event: TestEvent::Failed { name, .. },
@@ -30,11 +43,8 @@ pub fn report_failure(event: &Event) {
     let title = BASE64_STANDARD.encode(&name[..name.floor_char_boundary(192)]);
     let msg = BASE64_STANDARD.encode("Test failed");
     let id = Uuid::new_v4().simple();
-    let id = match env::var("BKTEST_PROGRAM_STATUS_PARENT_ID").as_deref() {
-        Ok(
-            parent
-            @ ("bktest/run" | "bktest/pool/run" | "bktest/pool/exec" | "bktest/pool/consume"),
-        ) => format!("{parent}/{id}"),
+    let id = match env::var("BKTEST_PROGRAM_STATUS_PARENT_ID") {
+        Ok(parent) if valid_parent(&parent) => format!("{parent}/{id}"),
         _ => id.to_string(),
     };
     // Keep the marker on a visible line even when stdout goes to another tool.

@@ -66,24 +66,27 @@ fn marks_only_failed_executions_on_named_stderr_lines() {
 }
 
 #[test]
-fn nests_failures_only_under_known_bktest_commands() {
-    for (parent, prefix) in [
-        ("bktest/run", "bktest/run/"),
-        ("bktest/pool/run", "bktest/pool/run/"),
-        ("bktest/pool/exec", "bktest/pool/exec/"),
-        ("bktest/pool/consume", "bktest/pool/consume/"),
-        ("bktest/run/", ""),
-        ("bktest/run ", ""),
-        ("bktest/plan", ""),
-        ("bktest/run:state=done", ""),
-        ("", ""),
+fn nests_failures_only_under_valid_bktest_invocations() {
+    let invocation = "0123456789abcdef0123456789abcdef";
+    for (parent, nested) in [
+        (format!("bktest/run/{invocation}"), true),
+        (format!("bktest/pool/run/{invocation}"), true),
+        (format!("bktest/pool/exec/{invocation}"), true),
+        (format!("bktest/pool/consume/{invocation}"), true),
+        ("bktest/run".to_owned(), false),
+        (format!("bktest/plan/{invocation}"), false),
+        (format!("bktest/run/extra/{invocation}"), false),
+        (format!("bktest/run/{}", &invocation[..31]), false),
+        (format!("bktest/run/{invocation}0"), false),
+        (format!("bktest/run/{}", invocation.to_uppercase()), false),
+        (format!("bktest/run/{}g", &invocation[..31]), false),
     ] {
         let stderr = collect(
             STREAM,
             &[
                 ("CI", "1"),
                 ("BUILDKITE_PROGRAM_STATUS", "true"),
-                ("BKTEST_PROGRAM_STATUS_PARENT_ID", parent),
+                ("BKTEST_PROGRAM_STATUS_PARENT_ID", &parent),
             ],
         );
         let ids: Vec<_> = stderr
@@ -94,7 +97,8 @@ fn nests_failures_only_under_known_bktest_commands() {
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
         for id in ids {
-            let leaf = id.strip_prefix(prefix).unwrap();
+            let (path, leaf) = id.rsplit_once('/').unwrap_or(("", id));
+            assert_eq!(path, if nested { &parent } else { "" }, "{parent}");
             assert_eq!(leaf.len(), 32);
             assert!(leaf.bytes().all(|b| b.is_ascii_hexdigit()));
         }
