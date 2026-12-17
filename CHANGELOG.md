@@ -1,5 +1,7 @@
 # Changelog
 ## Unreleased
+
+## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
 - Add experimental [Jest dependency recording](./docs/jest.md#record-dependencies), disabled by default. `bktest run` combines local records across attempts, keeping the final outcome and whether any attempt failed; this does not enable dependency-based test selection.
 
