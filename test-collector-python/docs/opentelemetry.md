@@ -7,7 +7,7 @@
 ## Enable OTel mode
 
 ```sh
-pip install "buildkite-test-collector[otel]==1.10.1"
+pip install "buildkite-test-collector[otel]==1.11.0"
 export BUILDKITE_ANALYTICS_TOKEN="your-suite-token"
 export BUILDKITE_ANALYTICS_OTEL_ENABLED=true
 pytest
