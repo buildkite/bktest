@@ -38,7 +38,9 @@ describe('examples/cypress', () => {
   })
 
   test('it posts the correct JSON', (done) => {
-    exec('npm test', { cwd, env }, (error, stdout, stderr) => {
+    exec('npm test', { cwd, env: { ...env, BUILDKITE_PROGRAM_STATUS: 'true' } }, (error, stdout, stderr) => {
+      expect(stderr.match(/\x1b\]7501;/g)).toHaveLength(1)
+      expect(stderr).toContain('<Component /> fails (cypress/component/Component.cy.jsx)\x1b]7501;')
       expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
 
       const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)

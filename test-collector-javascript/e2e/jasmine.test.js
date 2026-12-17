@@ -36,7 +36,9 @@ describe('examples/jasmine', () => {
   })
 
   test('it posts the correct JSON', (done) => {
-    exec('npm test spec/example.spec.js', { cwd, env }, (error, stdout, stderr) => {
+    exec('npm test spec/example.spec.js', { cwd, env: { ...env, BUILDKITE_PROGRAM_STATUS: 'true' } }, (error, stdout, stderr) => {
+      expect(stderr.match(/\x1b\]7501;/g)).toHaveLength(1)
+      expect(stderr).toContain('sum 40 + 1 equal 42 (spec/example.spec.js)\x1b]7501;')
       expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
 
       const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)

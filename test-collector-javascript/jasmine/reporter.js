@@ -3,6 +3,7 @@ const CI = require('../util/ci')
 const failureExpanded = require('../util/failureExpanded')
 const uploadTestResults = require('../util/uploadTestResults')
 const Paths = require('../util/paths')
+const reportFailure = require('../util/reportFailure')
 const Tracer = require('../util/tracer')
 const Network = require('../util/network')
 const process = require('node:process')
@@ -62,6 +63,7 @@ class JasmineBuildkiteTestEngineReporter {
 
     result.location = testLocations[result.id]
     const prefixedTestPath = this._paths.prefixTestPath(result.location.filename);
+    if (result.status === 'failed') reportFailure(result.fullName, prefixedTestPath)
 
     const id = randomUUID()
     this._testResults.push({
