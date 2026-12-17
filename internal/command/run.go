@@ -130,6 +130,9 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	if !testPlan.Fallback {
 		sendMetadata(ctx, apiClient, cfg, timeline, runResult.Statistics())
 	}
+	if uploadErr := uploadDependencies(ctx, apiClient, cfg, &runResult, locationPrefix); uploadErr != nil {
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not upload test dependencies: %v\n", uploadErr)
+	}
 
 	if !assignedTests && err == nil {
 		statusMsg = "No tests to run"

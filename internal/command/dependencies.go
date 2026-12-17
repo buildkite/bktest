@@ -1,0 +1,100 @@
+package command
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/buildkite/bktest/v3/internal/api"
+	"github.com/buildkite/bktest/v3/internal/config"
+	"github.com/buildkite/bktest/v3/internal/runner"
+	"github.com/buildkite/bktest/v3/internal/version"
+)
+
+func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
+	if len(result.Dependencies) == 0 || os.Getenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES") != "1" {
+		return nil
+	}
+	// The API checks the signed job claims against the suite's default branch.
+	source := os.Getenv("BUILDKITE_SOURCE")
+	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
+	if cfg.JobID == "" || cfg.Branch == "" || cfg.Branch != os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH") ||
+		(source != "webhook" && source != "schedule") || os.Getenv("BUILDKITE_TAG") != "" || (pr != "" && pr != "false") {
+		return nil
+	}
+
+	root := os.Getenv("BUILDKITE_BUILD_CHECKOUT_PATH")
+	if root == "" {
+		root = "."
+	}
+	body, err := dependencyMap(result.FingerprintJestDependencies(root), prefix)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// Collector and API tokens may be static. Only a job token proves provenance.
+	token, err := cfg.RequestOIDCToken(ctx)
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		return errors.New("a Buildkite job OIDC token with write_uploads is required")
+	}
+	return client.UploadDependencies(ctx, token, body)
+}
+
+func dependencyMap(receipts map[string]runner.FingerprintedReceipt, prefix string) ([]byte, error) {
+	selectors := slices.Sorted(maps.Keys(receipts))
+	fingerprints := make(map[string]string)
+	var recorderVersion string
+	for _, selector := range selectors {
+		r := receipts[selector]
+		maps.Copy(fingerprints, r.Fingerprints)
+		if recorderVersion == "" {
+			recorderVersion = r.RecorderVersion
+		}
+	}
+
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	enc := json.NewEncoder(w)
+	if err := enc.Encode(map[string]string{
+		"_type": "metadata", "schema_version": "buildkite.tests.dependencies.upload.v1",
+		"producer": "bktest", "producer_version": version.Version, "test_runner": "jest",
+		"recorder_version": recorderVersion, "location_prefix": prefix,
+	}); err != nil {
+		return nil, err
+	}
+	if err := enc.Encode(map[string]any{"_type": "fingerprints", "fingerprints": fingerprints}); err != nil {
+		return nil, err
+	}
+	for _, selector := range selectors {
+		r := receipts[selector]
+		keys := slices.AppendSeq([]string{}, maps.Keys(r.Fingerprints))
+		slices.Sort(keys)
+		record := map[string]any{
+			"_type": "record", "selector": selector, "failed_on_any_attempt": r.FailedOnAnyAttempt,
+			"dependency_keys":   keys,
+			"incomplete_reason": strings.Join(r.IncompleteReasons(), ","),
+		}
+		// v1 ignores missing results but rejects the entire upload for other statuses.
+		if r.Result == runner.TestStatusPassed || r.Result == runner.TestStatusFailed {
+			record["result"] = r.Result
+		}
+		if err := enc.Encode(record); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
