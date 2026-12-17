@@ -17,13 +17,21 @@ internal object ProgramStatus {
             else -> terminal && env["TERM"] != "dumb" && env["CI"].isNullOrEmpty() && env["BUILDKITE"].isNullOrEmpty()
         }
 
+    fun failureId(parent: String?): String {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        return when (parent) {
+            "bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume" -> "$parent/$id"
+            else -> id
+        }
+    }
+
     fun report(name: String, reason: String) {
         runCatching {
             val clean = controls.replace(name, " ").trim().ifEmpty { "Android test" }
             val buffer = ByteBuffer.allocate(TITLE_BYTES)
             Charsets.UTF_8.newEncoder().encode(CharBuffer.wrap(clean), buffer, true)
             val title = buffer.array().decodeToString(endIndex = buffer.position())
-            val id = UUID.randomUUID().toString().replace("-", "")
+            val id = failureId(System.getenv("BKTEST_PROGRAM_STATUS_PARENT_ID"))
             val marker = "\u001b]7501;state=error:app=bk-android:id=$id:" +
                 "title=${encode(title)}:msg=${encode(reason)}\u001b\\"
             System.err.write("$marker$title FAILED\n".encodeToByteArray())

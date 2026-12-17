@@ -36,6 +36,17 @@ class ProgramStatusTest {
     }
 
     @Test
+    fun nestsOnlyUnderExactBktestCommands() {
+        val commands = listOf("bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume")
+        for (parent in commands) {
+            assertTrue(ProgramStatus.failureId(parent).matches(Regex("$parent/[a-f0-9]{32}")))
+        }
+        for (parent in listOf(null, "", "bktest/pool", "bktest/run/", "bktest/run\n", "BKTEST/run", "other/run")) {
+            assertTrue(ProgramStatus.failureId(parent).matches(Regex("[a-f0-9]{32}")))
+        }
+    }
+
+    @Test
     fun reportsOneNamedLinePerFailureAcrossRetriesAndDevices() {
         val listener = UnitTestListener(mock(TestDataUploader::class.java), BuildkiteTestObserver(), true)
         val descriptor = mock(TestDescriptor::class.java)
@@ -67,7 +78,7 @@ class ProgramStatusTest {
         assertEquals(listOf(title, title, "Device.test", "Device.test"), names)
         val ids = lines.map { it.substringAfter(":id=").substringBefore(':') }
         assertEquals(4, ids.distinct().size)
-        assertTrue(ids.all { it.matches(Regex("[a-f0-9]{32}")) })
+        assertTrue(ids.all { it.substringAfterLast('/').matches(Regex("[a-f0-9]{32}")) })
         lines.forEach { line ->
             assertTrue(line.startsWith("\u001b]7501;state=error:app=bk-android:"))
             val decoded = decode(line.substringAfter(":title=").substringBefore(':'))
