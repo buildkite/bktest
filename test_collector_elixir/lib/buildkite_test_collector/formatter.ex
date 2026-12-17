@@ -154,6 +154,11 @@ defmodule BuildkiteTestCollector.Formatter do
     case Map.pop(state.timings, test_id) do
       {%Instant{} = start_time, timings} ->
         test_result = TestResult.new(test, start_time)
+
+        if test_result.result == "failed" do
+          BuildkiteTestCollector.ProgramStatus.error(test_result, test.state)
+        end
+
         test_result = Enum.reduce(test_spans, test_result, &TestResult.add_span(&2, &1))
 
         payload =
