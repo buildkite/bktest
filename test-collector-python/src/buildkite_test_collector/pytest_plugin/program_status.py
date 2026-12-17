@@ -5,12 +5,13 @@ import sys
 from base64 import b64encode
 from dataclasses import dataclass
 from typing import Callable, Generator
-from uuid import UUID
 
 import pytest
 from _pytest.terminal import TerminalReporter
 
 from ..collector.payload import TestData, TestResultFailed
+
+_PARENTS = ("bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume")
 
 
 def enabled() -> bool:
@@ -31,13 +32,13 @@ def _encode(text: str) -> str:
 
 @dataclass
 class _Marker:
-    execution: UUID
+    identifier: str
     title: str
     category: str
 
     def sequence(self, state: str) -> str:
         """Encode only the test name and category, never assertion or captured text."""
-        return (f"\x1b]7501;state={state}:id={self.execution.hex}:app=pytest:"
+        return (f"\x1b]7501;state={state}:id={self.identifier}:app=pytest:"
                 f"title={_encode(self.title)}:msg={_encode(self.category)}\x1b\\")
 
     def fallback(self) -> None:
@@ -57,6 +58,8 @@ class FailureMarkers:
     """Match each settled failure to its first failing report, including subtests."""
 
     def __init__(self) -> None:
+        parent = os.getenv("BKTEST_PROGRAM_STATUS_PARENT_ID")
+        self._prefix = f"{parent}/" if parent in _PARENTS else ""
         self._first: dict[str, pytest.TestReport] = {}
         self._pending: dict[int, tuple[pytest.TestReport, _Marker]] = {}
 
@@ -71,7 +74,8 @@ class FailureMarkers:
             return
         clean = "".join(c if c.isprintable() else " " for c in nodeid)
         title = clean.encode()[:192].decode(errors="ignore")
-        marker = _Marker(test.id, title, "Subtest failed" if subtest else "Test failed")
+        category = "Subtest failed" if subtest else "Test failed"
+        marker = _Marker(self._prefix + test.id.hex, title, category)
         if report is None:
             marker.fallback()
         else:

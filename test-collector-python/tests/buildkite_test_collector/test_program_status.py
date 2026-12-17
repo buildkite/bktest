@@ -14,7 +14,7 @@ from buildkite_test_collector.collector.payload import TestData
 from buildkite_test_collector.pytest_plugin.program_status import FailureMarkers, enabled as status_enabled
 from otel_harness import OTLPReceiver, otel_env
 
-OSC = re.compile(r"\x1b\]7501;state=(working|error):id=([a-f0-9]{32}):app=pytest:"
+OSC = re.compile(r"\x1b\]7501;state=(working|error):id=((?:bktest/run/)?[a-f0-9]{32}):app=pytest:"
                  r"title=([^:]+):msg=([^\x1b]+)\x1b\\")
 
 
@@ -49,7 +49,8 @@ def test_retry(request):
     assert request.node.execution_count == 2
 ''')
     env = otel_env(receiver) if otel else os.environ.copy()
-    env.update(CI="true", BUILDKITE_PROGRAM_STATUS="true" if otel else "1")
+    env.update(CI="true", BUILDKITE_PROGRAM_STATUS="true" if otel else "1",
+               BKTEST_PROGRAM_STATUS_PARENT_ID="bktest/run")
     run = subprocess.run([sys.executable, "-m", "pytest", "--json=results.json", *args],
                          cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 1, run.stdout + run.stderr
@@ -61,6 +62,7 @@ def test_retry(request):
     assert native[2][1:] == native[3][1:]
     markers = native[1::2] + OSC.findall(run.stderr)
     assert len({m[1] for m in markers}) == 3
+    assert all(m[1].startswith("bktest/run/") for m in markers)
     assert sorted(b64decode(m[2], validate=True).decode() for m in markers) == [
         "test_cases.py::test_both[42]", "test_cases.py::test_parts", "test_cases.py::test_retry",
     ]
@@ -119,6 +121,26 @@ def test_body(): assert False
         assert marked.stdout[start.end():].startswith("___")
         assert marked.stdout[end.start()-1] != "\n" and marked.stdout[end.end()] == "\n"
         assert marked.stdout[end.end()+1:].startswith("===")
+
+
+@pytest.mark.parametrize("parent", ["bktest/run", "bktest/pool/run", "bktest/pool/exec",
+                                    "bktest/pool/consume"])
+def test_nested_id(parent: str, monkeypatch: pytest.MonkeyPatch, failed_test: TestData,
+                   capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+    FailureMarkers().finalize("test.py::test_example", failed_test, False)
+    assert f":id={parent}/{failed_test.id.hex}:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("parent", [None, "", "bktest/plan", "bktest/run/", "BKTEST/run",
+                                    " bktest/pool/exec", "bktest/run\n", "bktest/run:state=done"])
+def test_standalone_id(parent: str | None, monkeypatch: pytest.MonkeyPatch, failed_test: TestData,
+                       capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("BKTEST_PROGRAM_STATUS_PARENT_ID", raising=False)
+    if parent is not None:
+        monkeypatch.setenv("BKTEST_PROGRAM_STATUS_PARENT_ID", parent)
+    FailureMarkers().finalize("test.py::test_example", failed_test, False)
+    assert f":id={failed_test.id.hex}:" in capsys.readouterr().err
 
 
 def test_title_is_one_line_of_at_most_192_bytes(failed_test: TestData,

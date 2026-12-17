@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Jump to each failed pytest attempt in Buildkite job logs when program
-  status markers are enabled, even if a retry passes.
+  status markers are enabled, even if a retry passes. When `bktest` supplies
+  a parent ID, the failures take precedence over the command summary.
 - `buildkite-pytest` provides pytest-xdist's `worker_id` fixture and a
   separate pytest-django test database for each runner started by
   `bktest pool run --runner-count`. It now names `--dist` and `--tx` as
