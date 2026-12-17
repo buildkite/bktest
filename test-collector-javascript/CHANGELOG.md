@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.17.0
+
 - Add a marker for each failed test execution so you can jump to it in job logs that support program status.
 - Jest: add experimental [dependency recording](README.md#jest), disabled by default. Recording stays local and does not enable dependency-based test selection.
 
