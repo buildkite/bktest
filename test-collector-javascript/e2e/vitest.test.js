@@ -142,7 +142,11 @@ describe('examples/vitest', () => {
 	})
 
 	test('it posts the correct JSON', async () => {
-		const { stdout } = await promisify(exec)('npm test', { cwd, env }).catch(error => error)
+		const { stdout, stderr } = await promisify(exec)('npm test', {
+			cwd, env: { ...env, BUILDKITE_PROGRAM_STATUS: 'true' },
+		}).catch(error => error)
+		expect(stderr.match(/\x1b\]7501;/g)).toHaveLength(1)
+		expect(stderr).toMatch(/sum (?:> )?40 \+ 1 equal 42 \(example\.test\.js\)\x1b\]7501;/)
 		expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
 
 		const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)

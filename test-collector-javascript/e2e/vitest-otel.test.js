@@ -69,8 +69,11 @@ const runFixture = (files, config = {}, env = {}, args = []) => {
       ` : ''}
     `,
     'source.cjs': 'module.exports = { answer: 42 }',
-  })
+  }, {}, { BUILDKITE_PROGRAM_STATUS: '1' })
   expect(result.code).toBe(outcome === 'failing' ? 1 : 0)
+  const failures = result.stderr.split('\n').filter(line => line.includes('\x1b]7501;'))
+  expect(failures).toHaveLength(outcome === 'failing' ? 4 : 1)
+  expect(failures.filter(line => line.includes('retry (plain.test.js)'))).toHaveLength(1)
   expect(server.requests.filter(r => r.headers['buildkite-tests-span-stream'] === 'child')).toHaveLength(0)
   expect(server.spans()).toHaveLength(outcome === 'failing' ? 8 : 5)
   expect(server.spans().every(s => s.name === 'test.execution')).toBe(true)

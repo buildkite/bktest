@@ -8,6 +8,7 @@ import semver from 'semver'
 import CI from '../util/ci.js'
 import uploadTestResults from '../util/uploadTestResults.js'
 import Paths from '../util/paths'
+import reportFailure from '../util/reportFailure.js'
 import { resolveSettings, publishSettings } from '../util/otel/config.js'
 import { createSession } from '../util/otel/session.js'
 import { createUploads } from '../util/otel/uploads.js'
@@ -194,6 +195,13 @@ class VitestBuildkiteTestEngineReporter {
   // Vitest 3+ exposes test results through the public reporter API. In Vitest 5,
   // JsonReporter no longer calls writeReport, so subclassing it loses uploads.
   async onTestRunEnd(testModules) {
+    // Report once from the final results. OTel replays test callbacks at module and run end.
+    for (const module of testModules) {
+      const file = this._paths.prefixTestPath(module.moduleId)
+      for (const test of module.children.allTests()) {
+        if (this.ranByName(test)) reportFailure(test.fullName, file, test.result().state, test.diagnostic()?.retryCount)
+      }
+    }
     if (this._otelEnabled) {
       for (const module of testModules) await this.onTestModuleEnd(module)
       this._runEnded = true

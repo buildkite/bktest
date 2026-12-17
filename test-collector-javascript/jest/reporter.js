@@ -9,6 +9,7 @@ const { resolveSettings, publishSettings, credentialFor } = require('../util/ote
 const { warn, describeError } = require('../util/otel/warn')
 const testEngineRecord = require('./testEngineRecord')
 const ranByName = require('./ranByName')
+const reportFailure = require('../util/reportFailure')
 
 const jestVersion = (rootDir) => {
   try { return require(require.resolve('jest/package.json', { paths: [rootDir] })).version } catch { return undefined }
@@ -40,6 +41,7 @@ class JestBuildkiteTestEngineReporter {
       warn('Could not omit the Jest reporter token from JSON reports; reports may contain credentials. Uploads will still be attempted.')
     }
     this._testResults = []
+    this._reportedFailures = new Map()
     this._ranByName = ranByName(globalConfig)
     this._testEnv = new CI().env('jest')
     this._tags = options?.tags
@@ -94,8 +96,31 @@ class JestBuildkiteTestEngineReporter {
     if (this._stopping) return new Promise(() => {})
   }
 
+  // A describe retry reruns passing siblings too, so invocations cannot tell us which attempts failed.
+  onTestCaseResult(test, assertion) {
+    if (assertion.status !== 'failed') return
+    const file = `${test.context.config.id}:${test.path}`
+    const reported = this._reportedFailures.get(file) || new Map()
+    const attempt = `${assertion.invocations}:${assertion.fullName}`
+    reported.set(attempt, (reported.get(attempt) || 0) + 1)
+    this._reportedFailures.set(file, reported)
+    reportFailure(assertion.fullName, this._paths.prefixTestPath(test.path))
+  }
+
   onTestFileResult(test, testResult, results) {
-    if (!this._otelEnabled) return this._addJson(testResult)
+    const file = this._paths.prefixTestPath(testResult.testFilePath)
+    // Older runners and late rejections can deliver failures only in the file result.
+    const key = `${test.context?.config.id}:${testResult.testFilePath}`
+    const reported = this._reportedFailures.get(key)
+    this._reportedFailures.delete(key)
+    for (const assertion of testResult.testResults) {
+      if (assertion.status !== 'failed') continue
+      const attempt = `${assertion.invocations}:${assertion.fullName}`
+      const count = reported?.get(attempt)
+      if (count) reported.set(attempt, count - 1)
+      else reportFailure(assertion.fullName, file)
+    }
+    if (!this._otelEnabled) return this._addJson(testResult, file)
     if (testResult.testExecError && !testResult.testResults.length) return
     if (!this._hasCredential) return // The single configuration warning is enough.
     if (!this._sender) {
@@ -138,8 +163,7 @@ class JestBuildkiteTestEngineReporter {
     })()
   }
 
-  _addJson(testResult) {
-    const prefixedTestPath = this._paths.prefixTestPath(testResult.testFilePath)
+  _addJson(testResult, prefixedTestPath) {
     testResult.testResults.filter(this._ranByName).forEach((result) => {
       this._testResults.push({
         id: randomUUID(), ...testEngineRecord(result, prefixedTestPath),

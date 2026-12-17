@@ -1548,11 +1548,18 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
       flakyServer = await startOtlpServer({ respond: (index) => (index === 0 ? 503 : 200) })
       result = await run('jest --config otel.config.js', {
         ...baseEnv,
+        BUILDKITE_PROGRAM_STATUS: 'true',
         BUILDKITE_TESTS_OTLP_TOKEN: 'relay-token',
         BUILDKITE_ANALYTICS_OTLP_ENDPOINT: flakyServer.url,
       })
     }, 30000)
     afterAll(() => flakyServer.close())
+
+    test('marks each failed attempt once, including tests that pass on retry', () => {
+      const failures = result.stderr.split('\n').filter(line => line.includes('\x1b]7501;'))
+      expect(failures).toHaveLength(7)
+      expect(failures.filter(line => line.includes('passes on the second'))).toHaveLength(2)
+    })
 
     test('exports every test as a root test.execution span and uploads no JSON', () => {
       expect(result.code).toBe(1)

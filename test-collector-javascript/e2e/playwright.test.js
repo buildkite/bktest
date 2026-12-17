@@ -496,9 +496,14 @@ describe('examples/playwright in OTel mode', () => {
 
   test.each(['', 'packages/web'])('exports all attempts with JSON identity parity (prefix %j)', async prefix => {
     server = await startOtlpServer({ respond: index => index === 0 ? 503 : 200 });
-    const env = { BUILDKITE_ANALYTICS_LOCATION_PREFIX: prefix };
+    const env = { BUILDKITE_ANALYTICS_LOCATION_PREFIX: prefix, BUILDKITE_PROGRAM_STATUS: 'true' };
     const result = await run([], env);
     expect(result.code).toBe(1);
+    const failures = result.stderr.split('\n').filter(line => line.includes('\x1b]7501;'));
+    expect(failures).toHaveLength(6);
+    expect(failures.filter(line => line.includes('passes on retry'))).toHaveLength(1);
+    expect(failures.some(line => line.includes('expected failure'))).toBe(true);
+    expect(failures.find(line => line.includes('times out'))).toContain(`msg=${Buffer.from('Test timed out').toString('base64')}`);
     expect(result.stdout).not.toMatch(/Test Engine Sending:/);
     expect(result.stderr).not.toMatch(/\[buildkite-test-collector\]|Error in reporter/);
 
