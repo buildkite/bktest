@@ -269,20 +269,15 @@ mod test {
             ("", json!(null)),
         ] {
             let mut payload = Payload::new(RuntimeEnvironment::generic());
-            parse_line(
+            for line in [
                 r#"{"type":"suite","event":"started","test_count":1}"#,
-                &mut payload,
-            );
-            parse_line(
                 r#"{"type":"test","event":"started","name":"tests::example"}"#,
-                &mut payload,
-            );
-            parse_line(
                 &format!(
                     r#"{{"type":"test","event":"failed","name":"tests::example","exec_time":0.25{fields}}}"#
                 ),
-                &mut payload,
-            );
+            ] {
+                payload.push(parse_line(line).unwrap());
+            }
 
             let serialized = serde_json::to_value(&payload).unwrap();
             let result = &serialized["data"][0];
@@ -351,7 +346,7 @@ mod test {
                 r#"{"type":"test","event":"ok","name":"a::works","exec_time":0.01}"#,
                 r#"{"type":"test","event":"failed","name":"b::works","exec_time":0.02}"#,
             ] {
-                crate::input::parse_line(line, &mut payload);
+                payload.push(parse_line(line).unwrap());
             }
 
             let batches: Vec<_> = payload
