@@ -27,7 +27,7 @@ function run(file, status, options = {}) {
     {title: 'example', status}, {title: 'other', status: retry ? 'pending' : 'passed'}
   ]})
   const record = {version: 1, test_runner: 'jest', test_runner_version: '29.7.0',
-    recorder_version: '2', runtime_version: '22.0.0', test_file: name, partial_run: retry,
+    recorder_version: '2', runtime_version: process.versions.node, test_file: name, partial_run: retry,
     files: [name, input], dirs: [input], globs: [input + '/*'], recorder_ms: 1.5,
     incomplete_reason: null, ...options}
   const output = file === 'missing' && retry ? path.dirname(dir) : dir
@@ -48,9 +48,11 @@ if (!retry) {
 }
 fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 `), 0600))
+	require.NoError(t, os.WriteFile("custom.cjs", nil, 0600))
+	require.NoError(t, os.WriteFile("retry.cjs", nil, 0600))
 	j, err := newBuiltin("jest", RunnerConfig{
-		TestCommand:      "node run.js {{resultPath}} {{testExamples}}",
-		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}}",
+		TestCommand:      "node run.js {{resultPath}} --config custom.cjs {{testExamples}}",
+		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}} -c=retry.cjs",
 		ResultPath:       "result.json",
 	})
 	require.NoError(t, err)
@@ -80,7 +82,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	}
 	assert.Empty(t, d.IncompleteReasons())
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
-	assert.Equal(t, []string{a, first, second}, d.Files)
+	assert.Equal(t, []string{a, filepath.Join(root, "custom.cjs"), first, filepath.Join(root, "retry.cjs"), second}, d.Files)
 	assert.Equal(t, []string{first, second}, d.Dirs)
 	assert.Equal(t, []string{first + "/*", second + "/*"}, d.Globs)
 	assert.Equal(t, 3.0, d.RecorderMS)
@@ -99,10 +101,51 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
 	}
 
+	fingerprinted := r.FingerprintJestDependencies(root)
+	got := fingerprinted[d.Selector]
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, TestStatusPassed, got.Result)
+	assert.True(t, got.FailedOnAnyAttempt)
+	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
+	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, keys))
+	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["file:custom.cjs"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["file:retry.cjs"])
+	partial := fingerprinted["b/same.js"]
+	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
+
+	require.NoError(t, os.Mkdir(first, 0755))
+	fingerprinted = r.FingerprintJestDependencies(root)
+	got = fingerprinted[d.Selector]
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, "directory", got.Fingerprints["file:first"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["dir:first"])
+
+	require.NoError(t, os.Remove(first))
+	require.NoError(t, os.WriteFile(first, nil, 0600)) // Can't list a regular file.
+	fingerprinted = r.FingerprintJestDependencies(root)
+	incomplete := fingerprinted["incomplete.js"]
+	assert.Equal(t, []string{"child_process", "unreadable_dependency", "worker_thread"}, incomplete.IncompleteReasons())
+	assert.NotContains(t, incomplete.Fingerprints, "dir:first")
+	partial = fingerprinted["b/same.js"]
+	assert.Equal(t, []string{"no_record", "unreadable_dependency"}, partial.IncompleteReasons())
+	assert.Empty(t, d.IncompleteReasons())
+
 	for _, extra := range []string{`{`, `{"version":2,"test_file":"/unknown.js"}`} {
 		t.Setenv("EXTRA_RECORD", extra)
 		r := NewRunResult(nil)
 		require.NoError(t, j.Run(r, cases, false))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[a].IncompleteReasons(), extra)
 	}
+
+	inline, err := newBuiltin("jest", RunnerConfig{
+		TestCommand: `node run.js {{resultPath}} --config='{"verbose":true}' {{testExamples}}`,
+		ResultPath:  "result.json",
+	})
+	require.NoError(t, err)
+	t.Setenv("EXTRA_RECORD", "")
+	r = NewRunResult(nil)
+	require.NoError(t, inline.Run(r, cases, false))
+	assert.Equal(t, []string{"unreadable_dependency"}, r.Dependencies[a].IncompleteReasons())
+	assert.Equal(t, []string{a, first}, r.Dependencies[a].Files)
 }
