@@ -24,7 +24,7 @@ module internal ProgramStatus =
 
     let private encode (text: string) = Encoding.UTF8.GetBytes(text) |> Convert.ToBase64String
 
-    let report (write: string -> unit) name reason location =
+    let report (write: string -> unit) parent name reason location =
         try
             let title = oneLine 192 name
             let msg = oneLine 192 reason
@@ -32,7 +32,11 @@ module internal ProgramStatus =
                 match location with
                 | Some path -> $" ({oneLine 256 path})"
                 | None -> ""
-            let id = Guid.NewGuid().ToString("N")
+            let execution = Guid.NewGuid().ToString("N")
+            let id =
+                match parent with
+                | "bktest/run" | "bktest/pool/run" | "bktest/pool/exec" | "bktest/pool/consume" -> $"{parent}/{execution}"
+                | _ -> execution
             let marker = $"\u001b]7501;state=error:id={id}:app=xunit:title={encode title}:msg={encode msg}\u001b\\"
             write $"{marker}Failed {title}{source}{Environment.NewLine}"
         with
@@ -40,4 +44,5 @@ module internal ProgramStatus =
 
     let failure name reason location =
         if enabled Environment.GetEnvironmentVariable (not Console.IsErrorRedirected) then
-            report Console.Error.Write name reason location
+            let parent = Environment.GetEnvironmentVariable("BKTEST_PROGRAM_STATUS_PARENT_ID")
+            report Console.Error.Write parent name reason location

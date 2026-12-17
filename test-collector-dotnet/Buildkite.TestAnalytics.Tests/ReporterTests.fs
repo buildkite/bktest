@@ -23,17 +23,31 @@ let ``the override takes precedence over terminal and CI detection`` () =
     Assert.True(enabled true [])
 
 let decode (line: string) =
-    let pattern = @"^\x1b\]7501;state=error:id=([a-f0-9]{32}):app=xunit:title=([^:]+):msg=([^\x1b]+)\x1b\\Failed "
+    let pattern = @"^\x1b\]7501;state=error:id=([^:]+):app=xunit:title=([^:]+):msg=([^\x1b]+)\x1b\\Failed "
     let fields = RegularExpressions.Regex.Match(line, pattern)
     Assert.True(fields.Success, line)
     let text (index: int) = fields.Groups[index].Value |> Convert.FromBase64String |> Encoding.UTF8.GetString
     fields.Groups[1].Value, text 2, text 3
 
 [<Fact>]
+let ``only exact bktest command IDs parent failure markers`` () =
+    let check parent prefix =
+        let lines = ResizeArray<string>()
+        ProgramStatus.report lines.Add parent "Row(1)" "Error" None
+        let id, _, _ = decode (Assert.Single lines)
+        Assert.Matches("^" + prefix + "[a-f0-9]{32}$", id)
+
+    for parent in [ "bktest/run"; "bktest/pool/run"; "bktest/pool/exec"; "bktest/pool/consume" ] do
+        check parent (parent + "/")
+
+    for parent in [ null; ""; "bktest/plan"; "bktest/Run"; "bktest/run "; "bktest/pool/run/extra" ] do
+        check parent ""
+
+[<Fact>]
 let ``markers stay on one line and truncate before a split UTF-8 character`` () =
     let prefix = String.replicate 191 "a"
     let lines = ResizeArray<string>()
-    ProgramStatus.report lines.Add ("\u001b[31m" + prefix + "😀") "Error\n" (Some "file\r\n.fs:1")
+    ProgramStatus.report lines.Add null ("\u001b[31m" + prefix + "😀") "Error\n" (Some "file\r\n.fs:1")
     let line = Assert.Single(lines)
     let _, title, reason = decode line
     Assert.Equal(prefix, title)
@@ -48,7 +62,7 @@ type private Rows() =
 let ``the sink marks each matched failure once and submits all results at assembly finish`` () =
     let lines = ResizeArray<string>()
     let submissions = ResizeArray<Payload.Payload>()
-    let sink = Sink.Collector(Payload.Init None, ProgramStatus.report lines.Add, submissions.Add) :> IMessageSink
+    let sink = Sink.Collector(Payload.Init None, ProgramStatus.report lines.Add "bktest/run", submissions.Add) :> IMessageSink
     let send message = Assert.True(sink.OnMessage message)
     let assembly = Sdk.TestAssembly(Sdk.ReflectionAssemblyInfo(typeof<Rows>.Assembly))
     let collection = Sdk.TestCollection(assembly, null, "Rows")

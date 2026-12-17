@@ -35,7 +35,9 @@ If all is well, you should see the test run in the test analytics section of the
 
 ## Failure markers
 
-The collector writes an OSC 7501 error to stderr for each failed xUnit execution, including each failed theory row. The marker includes the test display name and a short failure category. It leaves the `bktest` summary intact.
+The collector writes an OSC 7501 error to stderr for each failed xUnit execution, including each failed theory row. The marker includes the test display name and a short failure category.
+
+When `bktest` sets `BKTEST_PROGRAM_STATUS_PARENT_ID` to `bktest/run`, `bktest/pool/run`, `bktest/pool/exec` or `bktest/pool/consume`, the collector nests failures under that command so the log can show individual failures instead of the command summary. Otherwise, each marker stands alone.
 
 Set `BUILDKITE_PROGRAM_STATUS=true` to enable markers in CI or `false` to disable them. By default, the collector only writes markers to an interactive terminal outside CI and Buildkite, unless `TERM=dumb`.
 
