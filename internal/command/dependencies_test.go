@@ -30,7 +30,6 @@ func TestRunJestDependencyUpload(t *testing.T) {
 	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
 	t.Setenv("BUILDKITE_TAG", "")
 	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
-	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
 	require.NoError(t, os.WriteFile("tests.txt", []byte("a.js\nb.js\n"), 0600))
 	require.NoError(t, os.WriteFile("a.js", nil, 0600))
@@ -60,7 +59,7 @@ process.exitCode = retry ? 0 : 1
 		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule"},
 		{"rejection preserves failure", 0, 403, "", ""},
 		{"outage preserves success", 1, 503, "", ""},
-		{"record only", 0, 0, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", ""},
+		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", ""},
 		{"other branch", 0, 0, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
 		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
 		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},

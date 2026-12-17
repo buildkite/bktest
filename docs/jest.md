@@ -26,7 +26,7 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. The record format may change. Enabling it writes local records only; it does not upload dependencies or enable dependency-based test selection.
+> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) on eligible default-branch jobs.
 
 Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
@@ -38,7 +38,7 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-To upload recorded dependencies to Test Engine, also set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. Your organization must have dependency uploads enabled and the suite's OIDC policy must grant the Buildkite job `write_uploads`. A collector token alone won't work.
+Your organization must have dependency uploads enabled and the suite's OIDC policy must grant the Buildkite job `write_uploads`. A collector token alone won't work.
 
 `bktest run` uploads on pushes and scheduled builds on the pipeline's default branch, excluding tags and pull requests. The suite must use the same default branch. After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes, even if tests failed. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
 

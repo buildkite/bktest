@@ -19,7 +19,7 @@ import (
 )
 
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if len(result.Dependencies) == 0 || os.Getenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES") != "1" {
+	if len(result.Dependencies) == 0 {
 		return nil
 	}
 	// The API checks the signed job claims against the suite's default branch.
