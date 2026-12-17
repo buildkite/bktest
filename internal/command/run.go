@@ -691,12 +691,15 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 }
 
 func logSignalAndExit(name string, signal syscall.Signal) {
-	fmt.Printf("Buildkite Test Engine Client: %s was terminated with signal: %v\n", name, signal)
 	// SIGINT and SIGTERM stop a run, like interrupting pool run's runner.
-	if signal == syscall.SIGINT || signal == syscall.SIGTERM {
+	interrupted := signal == syscall.SIGINT || signal == syscall.SIGTERM
+	err := fmt.Errorf("%s was terminated with signal: %v", name, signal)
+	if !interrupted {
+		programstatus.Finish(err, "")
+	}
+	fmt.Printf("Buildkite Test Engine Client: %v\n", err)
+	if interrupted {
 		programstatus.Interrupted()
-	} else {
-		programstatus.Finish(fmt.Errorf("%s was terminated with signal: %v", name, signal), "")
 	}
 
 	// Exit with 128 + signal number, the standard convention.

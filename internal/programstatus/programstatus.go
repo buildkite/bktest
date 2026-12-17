@@ -27,6 +27,7 @@ const App = "bktest"
 // methods don't return errors. A nil Reporter does nothing.
 type Reporter struct {
 	mu       sync.Mutex
+	w        io.Writer
 	r        *osc7501.Reporter
 	id       string
 	finished bool
@@ -34,7 +35,15 @@ type Reporter struct {
 
 // New returns a Reporter that writes reports for the record id to w.
 func New(w io.Writer, id string) *Reporter {
-	return &Reporter{r: osc7501.NewReporter(w, App), id: id}
+	return &Reporter{w: w, r: osc7501.NewReporter(w, App), id: id}
+}
+
+func (r *Reporter) runsTests() bool {
+	switch r.id {
+	case "bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume":
+		return true
+	}
+	return false
 }
 
 // FromEnvironment returns a Reporter for the record id that writes to stderr
@@ -110,6 +119,13 @@ func (r *Reporter) finish(rep osc7501.Report) {
 		return
 	}
 	r.finished = true
+	if rep.State == osc7501.StateError && r.runsTests() {
+		// End the last log group (often skipped tests) before the failure
+		// line. The unnamed section needs a space after the tildes.
+		_, _ = io.WriteString(r.w, "~~~ \n")
+		// Idle resets the working range without clearing collector errors.
+		_ = r.r.Idle(r.id)
+	}
 	rep.ID, rep.Progress = r.id, -1
 	_ = r.r.Report(rep)
 }
@@ -127,6 +143,10 @@ var std *Reporter
 // enabled. Call it once, before running a command.
 func Init(id string) {
 	std = FromEnvironment(id)
+	if std != nil && std.runsTests() {
+		// Collectors nest their failures under the command's record.
+		_ = os.Setenv("BKTEST_PROGRAM_STATUS_PARENT_ID", id)
+	}
 }
 
 // Working reports bktest's record as running. See Reporter.Working.

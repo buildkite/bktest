@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/buildkite/osc7501"
@@ -72,10 +73,45 @@ func TestReporterLifecycle(t *testing.T) {
 
 			want := []osc7501.Report{
 				{State: "working", ID: "bktest/run", App: App, Progress: -1, Msg: "Running tests"},
-				tt.want,
 			}
-			want[1].ID, want[1].App, want[1].Progress = "bktest/run", App, -1
+			if tt.err != nil {
+				want = append(want, osc7501.Report{State: "idle", ID: "bktest/run", App: App, Progress: -1})
+			}
+			tt.want.ID, tt.want.App, tt.want.Progress = "bktest/run", App, -1
+			want = append(want, tt.want)
 			if diff := cmp.Diff(want, scan(t, out.Bytes())); diff != "" {
+				t.Errorf("reports (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRunFailureOutsideSkippedGroup(t *testing.T) {
+	defer func() { std = nil }()
+	for _, id := range []string{"bktest/run", "bktest/pool/run", "bktest/pool/exec", "bktest/pool/consume"} {
+		t.Run(id, func(t *testing.T) {
+			t.Setenv("BUILDKITE_PROGRAM_STATUS", "true")
+			t.Setenv("BKTEST_PROGRAM_STATUS_PARENT_ID", "")
+			Init(id)
+			if got := os.Getenv("BKTEST_PROGRAM_STATUS_PARENT_ID"); got != id {
+				t.Errorf("parent ID = %q, want %q", got, id)
+			}
+
+			var out bytes.Buffer
+			r := New(&out, id)
+			r.Working("Running tests")
+			out.WriteString("+++ Skipped by Test Engine:\n- skipped\n")
+			r.Finish(errors.New("exit status 1"), "1 failed")
+			out.WriteString("exit status 1\n")
+			_, line, ok := bytes.Cut(out.Bytes(), []byte("\n~~~ \n"))
+			if !ok || bytes.Count(line, []byte("\n")) != 1 {
+				t.Fatalf("expected one failure line outside the skipped group: %q", out.String())
+			}
+			want := []osc7501.Report{
+				{State: "idle", ID: id, App: App, Progress: -1},
+				{State: "error", ID: id, App: App, Progress: -1, Msg: "1 failed"},
+			}
+			if diff := cmp.Diff(want, scan(t, line)); diff != "" {
 				t.Errorf("reports (-want +got):\n%s", diff)
 			}
 		})
