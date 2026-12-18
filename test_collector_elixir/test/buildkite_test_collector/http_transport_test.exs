@@ -34,7 +34,7 @@ defmodule BuildkiteTestCollector.HttpTransportTest do
         assert extract_header(options.headers, "content-type") =~ ~r/application\/json/
         assert extract_header(options.headers, "authorization") == "Token token=\"#{tags.token}\""
 
-        {:ok, %{body: %{}}}
+        {:ok, %Req.Response{status: 202}}
       end)
 
       payload =
@@ -43,8 +43,16 @@ defmodule BuildkiteTestCollector.HttpTransportTest do
         |> Payload.set_start_time(Instant.now())
 
       Tracing.measure(tags, :http, "stubbed API request", fn ->
-        HttpTransport.send(payload)
+        assert {:ok, _} = HttpTransport.send(payload)
       end)
+    end
+
+    test "reports rejected uploads by status without including the response body" do
+      for status <- [401, 503] do
+        expect(Req, :post, fn _ -> {:ok, %Req.Response{status: status, body: "details"}} end)
+
+        assert {:error, {:http_status, ^status}} = HttpTransport.send(Payload.init(CiEnv.Generic))
+      end
     end
   end
 
@@ -84,7 +92,7 @@ defmodule BuildkiteTestCollector.HttpTransportTest do
         assert length(payload.data) == tags.batch_size
         assert payload.data_size == tags.batch_size
 
-        {:ok, %{body: %{}}}
+        {:ok, %Req.Response{status: 202}}
       end)
 
       assert {:ok, new_payload} =

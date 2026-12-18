@@ -7,6 +7,8 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 ## Unreleased
 
+* Log the HTTP status when Test Engine rejects an upload. Previously, the collector silently discarded rejected results.
+
 ## v0.4.0 (2026-12-17)
 
 * ⚠️ **BREAKING:** Upgrade to Elixir 1.16 or later before installing this release.
