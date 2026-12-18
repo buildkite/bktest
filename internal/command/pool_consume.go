@@ -18,14 +18,6 @@ import (
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
 )
 
-// jestPoolRetryCommand is pool consume's default Jest retry command. Unlike the
-// bktec run default, it only runs the files of the lease's failed tests.
-const jestPoolRetryCommand = "npx jest --runTestsByPath {{testExamples}} --testNamePattern '{{testNamePattern}}' --json --testLocationInResults --outputFile {{resultPath}}"
-
-// vitestPoolRetryCommand, like jestPoolRetryCommand, only runs the files of the
-// lease's failed tests.
-const vitestPoolRetryCommand = "npx vitest run {{testExamples}} --testNamePattern '{{testNamePattern}}' --reporter=default --reporter=json --outputFile {{resultPath}}"
-
 // poolCommandStopTimeout is how long a test command has to exit after SIGINT
 // before it is killed, like pool exec's default runner shutdown timeout.
 var poolCommandStopTimeout = 90 * time.Second
@@ -35,13 +27,7 @@ var poolCommandStopTimeout = 90 * time.Second
 // Results are uploaded like bktec run: by a collector in the test command, or
 // by bktec after each command when result uploads are enabled.
 func PoolConsume(ctx context.Context, cfg *config.Config, files string, retries int) error {
-	if cfg.TestRunner == "jest" && cfg.RetryCommand == "" {
-		cfg.RetryCommand = jestPoolRetryCommand
-	}
-	if cfg.TestRunner == "vitest" && cfg.RetryCommand == "" {
-		cfg.RetryCommand = vitestPoolRetryCommand
-	}
-	testRunner, err := runner.DetectRunner(cfg)
+	testRunner, err := runner.DetectPoolRunner(cfg)
 	if err != nil {
 		return err
 	}

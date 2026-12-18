@@ -36,7 +36,11 @@ func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.Co
 	}
 
 	if c.RetryTestCommand == "" {
-		c.RetryTestCommand = "npx vitest run --testNamePattern '{{testNamePattern}}' --reporter=default --reporter=json --outputFile {{resultPath}}"
+		files := ""
+		if request.FilterRetriesByFile {
+			files = "{{testExamples}} "
+		}
+		c.RetryTestCommand = "npx vitest run " + files + "--testNamePattern '{{testNamePattern}}' --reporter=default --reporter=json --outputFile {{resultPath}}"
 	}
 
 	return runnerplugin.ConfigureResponse{
