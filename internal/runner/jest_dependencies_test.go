@@ -10,6 +10,71 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestJestDependencyMutedFailures(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	require.NoError(t, os.WriteFile("run.js", []byte(`
+const retry = process.argv[3] === '--testNamePattern'
+const testResults = []
+function run(file, status, muted, other) {
+  const assertionResults = [{title: 'example', ancestorTitles: ['quiet'], status: muted}]
+  if (other) assertionResults.push({title: 'example', ancestorTitles: ['loud'], status: other})
+  testResults.push({name: require('path').resolve(file), status, assertionResults})
+}
+if (!retry) {
+  run('muted.js', 'failed', 'failed')
+  run('hook.js', 'failed', 'passed')
+  run('mixed.js', 'failed', 'failed', 'failed')
+  run('missed.js', 'failed', 'failed', 'failed')
+  // A duplicate title overwrites the unmuted failure in RunResult.
+  run('duplicate.js', 'failed', 'failed', 'failed')
+  testResults.at(-1).assertionResults.push({title: 'example', ancestorTitles: ['loud'], status: 'passed'})
+} else {
+  run('mixed.js', 'passed', 'pending', 'passed')
+  run('missed.js', 'failed', 'failed', 'pending')
+}
+const numRuntimeErrorTestSuites = retry ? 0 : Number(process.env.RUNTIME_ERRORS)
+require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRuntimeErrorTestSuites}))
+`), 0600))
+	j := NewJest(RunnerConfig{
+		TestCommand:      "node run.js {{resultPath}} {{testExamples}}",
+		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}}",
+		ResultPath:       "result.json",
+	})
+	root, err := os.Getwd()
+	require.NoError(t, err)
+	cases := []plan.TestCase{
+		{Path: "muted.js"}, {Path: "hook.js"}, {Path: "mixed.js"}, {Path: "missed.js"}, {Path: "duplicate.js"},
+	}
+	for _, tc := range []struct {
+		runtimeErrors string
+		want          TestStatus
+	}{
+		{"1", TestStatusPassed}, // Only hook.js failed outside its tests.
+		{"2", TestStatusFailed}, // Jest didn't identify the second hook failure.
+	} {
+		t.Setenv("RUNTIME_ERRORS", tc.runtimeErrors)
+		r := NewRunResult([]plan.TestCase{{Scope: "quiet", Name: "example"}})
+		check := func(file string, want TestStatus) {
+			t.Helper()
+			d := r.Dependencies[filepath.Join(root, file)]
+			assert.Equal(t, want, d.Result, file)
+			assert.True(t, d.FailedOnAnyAttempt, file)
+		}
+		require.NoError(t, j.Run(r, cases, false))
+		check("muted.js", tc.want)
+		check("mixed.js", TestStatusFailed)
+		check("hook.js", TestStatusFailed)
+		check("duplicate.js", TestStatusFailed)
+		require.NoError(t, j.Run(r, r.FailedTests(), true))
+		check("muted.js", tc.want)
+		check("mixed.js", tc.want)
+		check("missed.js", TestStatusFailed)
+		check("hook.js", TestStatusFailed)
+		check("duplicate.js", TestStatusFailed)
+	}
+}
+
 func TestJestDependencyReceipts(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
@@ -27,7 +92,7 @@ function run(file, status, options = {}) {
     {title: 'example', status}, {title: 'other', status: retry ? 'pending' : 'passed'}
   ]})
   const record = {version: 1, test_runner: 'jest', test_runner_version: '29.7.0',
-    recorder_version: '2', runtime_version: '22.0.0', test_file: name, partial_run: retry,
+    recorder_version: '2', runtime_version: process.versions.node, test_file: name, partial_run: retry,
     files: [name, input], dirs: [input], globs: [input + '/*'], recorder_ms: 1.5,
     incomplete_reason: null, ...options}
   const output = file === 'missing' && retry ? path.dirname(dir) : dir
@@ -48,9 +113,11 @@ if (!retry) {
 }
 fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 `), 0600))
+	require.NoError(t, os.WriteFile("custom.cjs", nil, 0600))
+	require.NoError(t, os.WriteFile("retry.cjs", nil, 0600))
 	j, err := newBuiltin("jest", RunnerConfig{
-		TestCommand:      "node run.js {{resultPath}} {{testExamples}}",
-		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}}",
+		TestCommand:      "node run.js {{resultPath}} --config custom.cjs {{testExamples}}",
+		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}} -c=retry.cjs",
 		ResultPath:       "result.json",
 	})
 	require.NoError(t, err)
@@ -80,7 +147,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	}
 	assert.Empty(t, d.IncompleteReasons())
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
-	assert.Equal(t, []string{a, first, second}, d.Files)
+	assert.Equal(t, []string{a, filepath.Join(root, "custom.cjs"), first, filepath.Join(root, "retry.cjs"), second}, d.Files)
 	assert.Equal(t, []string{first, second}, d.Dirs)
 	assert.Equal(t, []string{first + "/*", second + "/*"}, d.Globs)
 	assert.Equal(t, 3.0, d.RecorderMS)
@@ -99,10 +166,51 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
 	}
 
+	fingerprinted := r.FingerprintJestDependencies(root)
+	got := fingerprinted[d.Selector]
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, TestStatusPassed, got.Result)
+	assert.True(t, got.FailedOnAnyAttempt)
+	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
+	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, keys))
+	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["file:custom.cjs"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["file:retry.cjs"])
+	partial := fingerprinted["b/same.js"]
+	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
+
+	require.NoError(t, os.Mkdir(first, 0755))
+	fingerprinted = r.FingerprintJestDependencies(root)
+	got = fingerprinted[d.Selector]
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, "directory", got.Fingerprints["file:first"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["dir:first"])
+
+	require.NoError(t, os.Remove(first))
+	require.NoError(t, os.WriteFile(first, nil, 0600)) // Can't list a regular file.
+	fingerprinted = r.FingerprintJestDependencies(root)
+	incomplete := fingerprinted["incomplete.js"]
+	assert.Equal(t, []string{"child_process", "unreadable_dependency", "worker_thread"}, incomplete.IncompleteReasons())
+	assert.NotContains(t, incomplete.Fingerprints, "dir:first")
+	partial = fingerprinted["b/same.js"]
+	assert.Equal(t, []string{"no_record", "unreadable_dependency"}, partial.IncompleteReasons())
+	assert.Empty(t, d.IncompleteReasons())
+
 	for _, extra := range []string{`{`, `{"version":2,"test_file":"/unknown.js"}`} {
 		t.Setenv("EXTRA_RECORD", extra)
 		r := NewRunResult(nil)
 		require.NoError(t, j.Run(r, cases, false))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[a].IncompleteReasons(), extra)
 	}
+
+	inline, err := newBuiltin("jest", RunnerConfig{
+		TestCommand: `node run.js {{resultPath}} --config='{"verbose":true}' {{testExamples}}`,
+		ResultPath:  "result.json",
+	})
+	require.NoError(t, err)
+	t.Setenv("EXTRA_RECORD", "")
+	r = NewRunResult(nil)
+	require.NoError(t, inline.Run(r, cases, false))
+	assert.Equal(t, []string{"unreadable_dependency"}, r.Dependencies[a].IncompleteReasons())
+	assert.Equal(t, []string{a, first}, r.Dependencies[a].Files)
 }

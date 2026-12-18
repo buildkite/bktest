@@ -2,7 +2,7 @@
 
 The official Elixir adapter for [Buildkite Test Engine](https://buildkite.com/platform/test-engine), which uses an ExUnit formatter to collect information about your tests.
 
-**Supported Elixir versions:** `~> 1.16` on `main` (Hex `0.3.2` declares `~> 1.13`, though its resolved dependencies require a newer Elixir).
+**Supported Elixir versions:** `~> 1.16`.
 
 ⚒ **Supported test frameworks:** ExUnit.
 
@@ -17,7 +17,7 @@ The official Elixir adapter for [Buildkite Test Engine](https://buildkite.com/pl
    ```elixir
    def deps do
      [
-       {:buildkite_test_collector, "~> 0.3.2", only: [:test]}
+       {:buildkite_test_collector, "~> 0.4.0", only: [:test]}
      ]
    end
    ```
