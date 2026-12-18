@@ -61,6 +61,9 @@ type Features struct {
 
 type ConfigureRequest struct {
 	Config Config
+	// FilterRetriesByFile asks the default retry command to include the
+	// supplied files so a name match needn't search the whole suite.
+	FilterRetriesByFile bool
 }
 
 type ConfigureResponse struct {
