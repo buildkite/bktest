@@ -6,6 +6,10 @@
 
 set -euo pipefail
 
+# Keep the publish token out of dependency installation and history extraction.
+publish_token="${GH_TOKEN:-}"
+unset GH_TOKEN
+
 bash "$(dirname "$0")/../../../.buildkite/steps/update-ca-certificates"
 # pip's truststore backend also loads vendored certifi, even with PIP_CERT.
 # Disable that backend and use only the patched system bundle.
@@ -15,8 +19,6 @@ export REQUESTS_CA_BUNDLE="$PIP_CERT"
 
 PROJECT="test-collector-swift"
 REMOTE_URL="https://github.com/buildkite/test-collector-swift.git"
-PUSH_URL="git@github.com:buildkite/test-collector-swift.git"
-SECRET_NAME="TEST_COLLECTOR_SWIFT_DEPLOY_KEY"
 TAG_PATTERN="^${PROJECT}/v([0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?)$"
 RELEASE_TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$'
 BOOTSTRAP_TAG="v0.6.0"
@@ -156,33 +158,12 @@ if [ -z "${RELEASE_TAG}" ]; then
   echo "RELEASE_PUBLISH=true without a valid ${PROJECT} release tag; refusing" >&2
   exit 1
 fi
-if ! DEPLOY_KEY="$(buildkite-agent secret get "${SECRET_NAME}")"; then
-  echo "could not read Buildkite secret ${SECRET_NAME}" >&2
-  exit 1
-fi
-if [ -z "${DEPLOY_KEY}" ]; then
-  echo "Buildkite secret ${SECRET_NAME} is empty" >&2
+if [ -z "${publish_token}" ]; then
+  echo "missing GitHub token for the Swift release mirror" >&2
   exit 1
 fi
 
-SSH_KEY="${TMP}/deploy-key"
-KNOWN_HOSTS="${TMP}/known-hosts"
-printf '%s\n' "${DEPLOY_KEY}" > "${SSH_KEY}"
-unset DEPLOY_KEY
-chmod 600 "${SSH_KEY}"
-
-# GitHub's published Ed25519 host key:
-# https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
-cat > "${KNOWN_HOSTS}" <<'EOF'
-github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-EOF
-chmod 600 "${KNOWN_HOSTS}"
-
-if ! ssh-keygen -y -f "${SSH_KEY}" > /dev/null; then
-  echo "Buildkite secret ${SECRET_NAME} is not a valid SSH private key" >&2
-  exit 1
-fi
-
-GIT_SSH_COMMAND="ssh -F /dev/null -i ${SSH_KEY} -o BatchMode=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=${KNOWN_HOSTS} -o StrictHostKeyChecking=yes" \
-  git -C "${MIRROR}" push "${PUSH_URL}" \
-    "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+auth="$(printf 'x-access-token:%s' "${publish_token}" | base64 -w0)"
+GIT_AUTH_HEADER="Authorization: Basic ${auth}" git -C "${MIRROR}" \
+  --config-env="http.${REMOTE_URL}.extraheader=GIT_AUTH_HEADER" \
+  push release "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
