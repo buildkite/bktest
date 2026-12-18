@@ -32,9 +32,17 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return nil
 	}
 	// Test Engine checks the signed branch claim against the suite's OIDC policy.
+	// Skip branches it will refuse before fingerprinting and sending the map.
+	branches := os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES")
+	if branches == "" {
+		branches = os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH")
+	}
+	trusted := slices.ContainsFunc(strings.Split(branches, ","), func(branch string) bool {
+		return strings.TrimSpace(branch) == cfg.Branch
+	})
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	if cfg.JobID == "" || cfg.Branch == "" ||
+	if !cfg.OIDC || cfg.JobID == "" || cfg.Branch == "" || !trusted ||
 		(source != "webhook" && source != "schedule") || os.Getenv("BUILDKITE_TAG") != "" || (pr != "" && pr != "false") {
 		return nil
 	}

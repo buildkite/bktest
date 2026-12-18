@@ -26,7 +26,7 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) on eligible jobs, including builds on non-default branches.
+> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) from the pipeline's default branch.
 
 Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
@@ -40,9 +40,9 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the Buildkite job on trusted branches.
 
-Match `build_branch` by exact name (for example, `main`) or with an `in` list. Only the first matching statement applies, so put the branch-specific statement before broader rules and include the other scopes the job needs.
+Match `build_branch` by exact name (for example, `main`) or with an `in` list. Also match `pipeline_slug`, so other pipelines in your organization can't upload from a branch with the same name. Only the first matching statement applies, so put the branch-specific statement before broader rules and include the other scopes the job needs.
 
-`bktest run` sends dependency maps on pushes and scheduled builds, excluding tags and pull requests. If the policy doesn't grant the job permission on that branch, Test Engine returns `403 Forbidden` and bktest logs a warning.
+`bktest run` sends dependency maps from pushes and scheduled builds on the pipeline's default branch, excluding tags and pull requests. To upload from other branches, set `BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES` to a comma-separated list, such as `main,release`, and list the same branches in the policy. Uploads need OIDC, so bktest skips them with `--no-oidc`. If the policy doesn't grant the job permission on that branch, Test Engine refuses the upload and bktest logs a warning.
 
 After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes if at least one test file passed or failed. If every file was skipped or had no reported outcome, bktest skips the upload. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
 
