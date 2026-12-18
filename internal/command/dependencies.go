@@ -8,7 +8,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,7 +48,11 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return nil
 	}
 
-	body, err := dependencyMap(result.FingerprintJestDependencies(checkoutRoot()), prefix)
+	root, err := checkoutRoot()
+	if err != nil {
+		return err
+	}
+	body, err := dependencyMap(result.FingerprintJestDependencies(root), prefix)
 	if err != nil {
 		return err
 	}
@@ -66,19 +69,26 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	return client.UploadDependencies(ctx, token, body)
 }
 
-// Inside Docker, BUILDKITE_BUILD_CHECKOUT_PATH can be the host's path. Fall back to
-// the repository root so lockfiles above a workspace stay fingerprinted.
-func checkoutRoot() string {
-	cwd, _ := os.Getwd()
+// Inside Docker, BUILDKITE_BUILD_CHECKOUT_PATH can be the host's path. Use the
+// repository root instead, so lockfiles above a workspace stay fingerprinted.
+func checkoutRoot() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
 	if root := os.Getenv("BUILDKITE_BUILD_CHECKOUT_PATH"); root != "" {
 		if rel, err := filepath.Rel(root, cwd); err == nil && filepath.IsLocal(rel) {
-			return root
+			return root, nil
 		}
 	}
-	if out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
-		return strings.TrimSpace(string(out))
+	for dir := cwd; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir, nil
+		}
+		if dir == filepath.Dir(dir) {
+			return "", errors.New("couldn't find the repository root to fingerprint dependencies")
+		}
 	}
-	return "."
 }
 
 func dependencyMap(receipts map[string]runner.FingerprintedReceipt, prefix string) ([]byte, error) {

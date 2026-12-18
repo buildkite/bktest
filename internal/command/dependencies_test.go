@@ -24,6 +24,7 @@ func TestRunJestDependencyUpload(t *testing.T) {
 	require.NoError(t, err)
 	root := t.TempDir()
 	t.Chdir(root)
+	require.NoError(t, os.Mkdir(".git", 0o755))
 	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
 	t.Setenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH", "main")
 	t.Setenv("BUILDKITE_SOURCE", "webhook")
@@ -170,14 +171,19 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 	}
 }
 
-func TestCheckoutRootUsesRepositoryFromWorkspace(t *testing.T) {
+func TestCheckoutRootFindsRepositoryAboveWorkspace(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	require.NoError(t, exec.Command("git", "init", "-q", root).Run())
 	workspace := filepath.Join(root, "packages", "web")
 	require.NoError(t, os.MkdirAll(workspace, 0o755))
 	t.Chdir(workspace)
 	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline")
 
-	assert.Equal(t, root, checkoutRoot())
+	_, err = checkoutRoot()
+	require.Error(t, err, "a workspace isn't the repository root")
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+	got, err := checkoutRoot()
+	require.NoError(t, err)
+	assert.Equal(t, root, got)
 }
