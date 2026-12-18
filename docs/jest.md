@@ -38,7 +38,7 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the Buildkite job on trusted branches. A collector token or `write_uploads` alone won't work.
+Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the Buildkite job on trusted branches.
 
 Match `build_branch` by exact name (for example, `main`) or with an `in` list. Only the first matching statement applies, so put the branch-specific statement before broader rules and include the other scopes the job needs.
 
