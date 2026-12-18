@@ -38,9 +38,11 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-Your organization must have dependency uploads enabled and the suite's OIDC policy must grant the Buildkite job `write_uploads`. A collector token alone won't work.
+Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the Buildkite job on trusted branches. A collector token or `write_uploads` alone won't work.
 
-`bktest run` sends dependency maps on pushes and scheduled builds, excluding tags and pull requests. Test Engine accepts maps only from the suite's default branch. On other branches, Test Engine returns `403 Forbidden` and bktest logs a warning.
+Match `build_branch` by exact name (for example, `main`) or with an `in` list. Only the first matching statement applies, so put the branch-specific statement before broader rules and include the other scopes the job needs.
+
+`bktest run` sends dependency maps on pushes and scheduled builds, excluding tags and pull requests. If the policy doesn't grant the job permission on that branch, Test Engine returns `403 Forbidden` and bktest logs a warning.
 
 After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes if at least one test file passed or failed. If every file was skipped or had no reported outcome, bktest skips the upload. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
 

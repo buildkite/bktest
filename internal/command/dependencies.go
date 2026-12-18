@@ -31,7 +31,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if !hasDependencyResult(result) {
 		return nil
 	}
-	// The API checks the signed job claims against the suite's default branch.
+	// Test Engine checks the signed branch claim against the suite's OIDC policy.
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
 	if cfg.JobID == "" || cfg.Branch == "" ||
@@ -55,7 +55,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return err
 	}
 	if token == "" {
-		return errors.New("a Buildkite job OIDC token with write_uploads is required")
+		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
 	return client.UploadDependencies(ctx, token, body)
 }
