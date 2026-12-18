@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.0.0-beta.6
+
 - Jump to each failed XCTest execution in job logs that support OSC 7501, even when several assertions fail in one test.
 
 ## 2.0.0-beta.5
