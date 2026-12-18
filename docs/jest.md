@@ -26,7 +26,7 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. The record format may change. Enabling it writes local records only; it does not upload dependencies or enable dependency-based test selection.
+> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) from the pipeline's default branch.
 
 Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
@@ -35,6 +35,16 @@ For `npx jest` and `jest`, bktest supplies the collector runtime unless any proj
 The collector writes one JSON record per test file to `<rootDir>/tmp/jest-depmap/records`. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change the directory. Start each run with an empty directory and keep full records when `--testNamePattern` retries produce partial ones.
 
 The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel and Jest configuration as shared inputs in bktest. Run the full suite when either changes, including `babel.config.*`, `**/.babelrc*`, `**/.babelignore`, `jest.config.*` and the `jest` field in `package.json`.
+
+### Upload dependencies
+
+Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the Buildkite job on trusted branches.
+
+Match `build_branch` by exact name (for example, `main`) or with an `in` list. Also match `pipeline_slug`, so other pipelines in your organization can't upload from a branch with the same name. Only the first matching statement applies, so put the branch-specific statement before broader rules and include the other scopes the job needs.
+
+`bktest run` sends dependency maps from pushes and scheduled builds on the pipeline's default branch, excluding tags and pull requests. To upload from other branches, set `BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES` to a comma-separated list, such as `main,release`, and list the same branches in the policy. Uploads need OIDC, so bktest skips them with `--no-oidc`. If the policy doesn't grant the job permission on that branch, Test Engine refuses the upload and bktest logs a warning.
+
+After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes if at least one test file passed or failed. If every file was skipped or had no reported outcome, bktest skips the upload. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:
