@@ -8,6 +8,8 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -47,11 +49,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return nil
 	}
 
-	root := os.Getenv("BUILDKITE_BUILD_CHECKOUT_PATH")
-	if root == "" {
-		root = "."
-	}
-	body, err := dependencyMap(result.FingerprintJestDependencies(root), prefix)
+	body, err := dependencyMap(result.FingerprintJestDependencies(checkoutRoot()), prefix)
 	if err != nil {
 		return err
 	}
@@ -66,6 +64,21 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
 	return client.UploadDependencies(ctx, token, body)
+}
+
+// Inside Docker, BUILDKITE_BUILD_CHECKOUT_PATH can be the host's path. Fall back to
+// the repository root so lockfiles above a workspace stay fingerprinted.
+func checkoutRoot() string {
+	cwd, _ := os.Getwd()
+	if root := os.Getenv("BUILDKITE_BUILD_CHECKOUT_PATH"); root != "" {
+		if rel, err := filepath.Rel(root, cwd); err == nil && filepath.IsLocal(rel) {
+			return root
+		}
+	}
+	if out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output(); err == nil {
+		return strings.TrimSpace(string(out))
+	}
+	return "."
 }
 
 func dependencyMap(receipts map[string]runner.FingerprintedReceipt, prefix string) ([]byte, error) {

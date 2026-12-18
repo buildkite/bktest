@@ -67,6 +67,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		{"non-default branch", 0, 0, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
 		{"listed branch", 0, 202, "BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES", "release, main"},
 		{"unlisted branch", 0, 0, "BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES", "release"},
+		{"host checkout path in a container", 0, 202, "BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline"},
 		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
 		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},
 		{"manual", 0, 0, "BUILDKITE_SOURCE", "ui"},
@@ -167,4 +168,16 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			}
 		})
 	}
+}
+
+func TestCheckoutRootUsesRepositoryFromWorkspace(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, exec.Command("git", "init", "-q", root).Run())
+	workspace := filepath.Join(root, "packages", "web")
+	require.NoError(t, os.MkdirAll(workspace, 0o755))
+	t.Chdir(workspace)
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline")
+
+	assert.Equal(t, root, checkoutRoot())
 }
