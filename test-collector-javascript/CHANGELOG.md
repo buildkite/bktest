@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
+
 ## 1.17.0
 
 - Add a marker for each failed test execution so you can jump to it in job logs that support program status.

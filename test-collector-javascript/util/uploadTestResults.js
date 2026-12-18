@@ -17,6 +17,7 @@ const uploadTestResults = (env, tags, results, options, done) => {
   }
 
   const config = {
+    timeout: 60000,
     headers: {
       'Authorization': `Token token="${buildkiteAnalyticsToken}"`,
       'Content-Type': 'application/json'

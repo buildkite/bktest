@@ -88,6 +88,7 @@ describe('with token "abc" defined in reporter options', () => {
         "tags": {}
       },
       {
+        timeout: 60000,
         "headers": {
           "Authorization": "Token token=\"abc\"",
           "Content-Type": "application/json",
@@ -200,12 +201,24 @@ describe('with token "abc"', () => {
           "tags": {}
         },
         {
+          timeout: 60000,
           "headers": {
             "Authorization": "Token token=\"abc\"",
             "Content-Type": "application/json",
           }
         }
       ])
+    })
+
+    it('calls done once when one batch times out and another succeeds', async () => {
+      const done = jest.fn()
+      axios.post.mockRejectedValueOnce(new Error('timeout of 60000ms exceeded'))
+        .mockResolvedValueOnce({ status: 202 })
+
+      const results = await uploadTestResults({}, {}, Array(5001).fill('result'), {}, done)
+
+      expect(results.map(result => result.status)).toEqual(['rejected', 'fulfilled'])
+      expect(done).toHaveBeenCalledTimes(1)
     })
 
     it('does a single posts if < 5000', () => {
