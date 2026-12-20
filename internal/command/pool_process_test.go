@@ -655,8 +655,10 @@ func TestJobRetrySchedulerPollsAfterEmptyLease(t *testing.T) {
 				}
 				return response.Lease
 			}
-			if acquire() != nil || acquire() != nil {
-				t.Fatalf("expected two empty leases, got %v", requests)
+			for range 2 {
+				if acquire() != nil {
+					t.Fatalf("expected two empty leases, got %v", requests)
+				}
 			}
 			if lease := acquire(); lease == nil || lease.Retry {
 				t.Fatalf("expected ordinary work, got %v", requests)
