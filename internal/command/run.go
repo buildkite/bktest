@@ -51,6 +51,7 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 	defer drainRelay()
 
+	configureJestRecording(cfg)
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
 		return err
@@ -129,6 +130,9 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	printReport(runResult, testPlan.SkippedTests, testRunner.Name(), err, statusMsg)
 	if !testPlan.Fallback {
 		sendMetadata(ctx, apiClient, cfg, timeline, runResult.Statistics())
+	}
+	if uploadErr := uploadDependencies(ctx, apiClient, cfg, &runResult, locationPrefix); uploadErr != nil {
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not upload test dependencies: %v\n", uploadErr)
 	}
 
 	if !assignedTests && err == nil {

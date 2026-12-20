@@ -1,0 +1,209 @@
+package command
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/buildkite/bktest/v3/internal/config"
+	"github.com/buildkite/bktest/v3/internal/version"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRunJestDependencyUpload(t *testing.T) {
+	agent, err := filepath.Abs("../config/mock-buildkite-agent")
+	require.NoError(t, err)
+	root := t.TempDir()
+	t.Chdir(root)
+	require.NoError(t, os.Mkdir(".git", 0o755))
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+	t.Setenv("BUILDKITE", "true")
+	t.Setenv("BUILDKITE_JOB_ID", "job")
+	t.Setenv("BUILDKITE_TEST_ENGINE_OIDC", "true")
+	t.Setenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH", "main")
+	t.Setenv("BUILDKITE_SOURCE", "webhook")
+	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
+	t.Setenv("BUILDKITE_TAG", "")
+	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	require.NoError(t, os.WriteFile("tests.txt", []byte("a.js\nb.js\n"), 0600))
+	require.NoError(t, os.WriteFile("a.js", nil, 0600))
+	require.NoError(t, os.WriteFile("run.js", []byte(`
+const fs = require('fs'), path = require('path')
+const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
+const retry = process.argv[2] === 'retry'
+const status = retry ? 'passed' : 'failed'
+const name = path.resolve('a.js')
+if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1') {
+  fs.mkdirSync(dir, {recursive: true})
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
+    version: 1, test_runner: 'jest', test_runner_version: '30', recorder_version: '2',
+    runtime_version: process.versions.node, test_file: name, partial_run: retry,
+    files: [name, path.resolve(retry ? 'second' : 'first')], dirs: [], globs: [],
+    incomplete_reason: retry ? 'child_process' : 'worker_thread'
+  }))
+}
+const testResults = [{name, status, assertionResults: [{title:'example', status}]}]
+if (!retry) testResults.push({name:path.resolve('b.js'), status:'pending', assertionResults:[{title:'skip',status:'pending'}]})
+if (process.env.JEST_REPORT_MODE === 'skipped') testResults[0] = {...testResults[1], name}
+if (process.env.JEST_REPORT_MODE === 'missing') testResults.length = 0
+fs.writeFileSync(process.argv[3], JSON.stringify({testResults}))
+process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
+`), 0600))
+	for _, tc := range []struct {
+		name              string
+		retries, response int
+		env, value        string
+	}{
+		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule"},
+		{"rejection preserves failure", 0, 403, "", ""},
+		{"outage preserves success", 1, 503, "", ""},
+		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
+		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
+		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", ""},
+		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
+		{"local recording", 0, 0, "BUILDKITE", ""},
+		{"no OIDC", 0, 0, "BUILDKITE_TEST_ENGINE_OIDC", "false"},
+		{"missing job ID", 0, 0, "BUILDKITE_JOB_ID", ""},
+		{"host checkout path in a container", 0, 202, "BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline"},
+		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
+		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},
+		{"manual", 0, 0, "BUILDKITE_SOURCE", "ui"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv(tc.env, tc.value)
+			}
+			local := os.Getenv("BUILDKITE") == ""
+			if local {
+				t.Setenv("BUILDKITE_JOB_ID", "")
+				t.Setenv("BUILDKITE_SOURCE", "")
+				t.Setenv("BUILDKITE_TEST_ENGINE_OIDC", "false")
+			}
+			records := t.TempDir()
+			t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", records)
+			log := captureJobLog(t, "bktest/run")
+			var uploads [][]byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/dependencies" {
+					fmt.Fprint(w, `{"fallback":true,"tasks":{"0":{"tests":[{"path":"a.js"},{"path":"b.js"}]}}}`)
+					return
+				}
+				assert.Equal(t, "POST", r.Method)
+				assert.Equal(t, "Bearer mocktoken", r.Header.Get("Authorization"))
+				assert.Equal(t, "gzip", r.Header.Get("Content-Encoding"))
+				assert.Equal(t, "application/x-ndjson", r.Header.Get("Content-Type"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				uploads = append(uploads, body)
+				if tc.response != 0 {
+					w.WriteHeader(tc.response)
+				}
+			}))
+			cfg := &config.Config{
+				TestRunner: "jest", ResultPath: "result.json", MaxRetries: tc.retries,
+				TestCommand: "node run.js first {{resultPath}} {{testExamples}}", RetryCommand: "node run.js retry {{resultPath}} {{testNamePattern}}",
+				ServerBaseURL: server.URL, UploadBaseURL: server.URL, Identifier: "plan", Parallelism: 1,
+				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
+				OIDC: os.Getenv("BUILDKITE_TEST_ENGINE_OIDC") == "true", BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
+			}
+			err := Run(t.Context(), cfg, "tests.txt")
+			server.Close()
+			attempts, readErr := os.ReadDir(records)
+			require.NoError(t, readErr)
+			if tc.response != 0 || local || tc.env == "JEST_REPORT_MODE" {
+				assert.Len(t, attempts, tc.retries+1)
+			} else {
+				assert.Empty(t, attempts)
+			}
+			if tc.retries == 0 && tc.value != "skipped" {
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit)
+				assert.Equal(t, 1, exit.ExitCode())
+			} else {
+				require.NoError(t, err)
+			}
+			output, err := os.ReadFile(log)
+			require.NoError(t, err)
+			if tc.response >= 400 {
+				assert.Contains(t, string(output), fmt.Sprintf("Warning: could not upload test dependencies: dependency upload returned %d", tc.response))
+			} else {
+				assert.NotContains(t, string(output), "could not upload test dependencies")
+			}
+			if tc.response == 0 {
+				require.Empty(t, uploads)
+				return
+			}
+			require.Len(t, uploads, 1)
+			compressed := bytes.NewReader(uploads[0])
+			z, err := gzip.NewReader(compressed)
+			require.NoError(t, err)
+			z.Multistream(false)
+			data, err := io.ReadAll(z)
+			require.NoError(t, err)
+			require.NoError(t, z.Close())
+			assert.Zero(t, compressed.Len())
+			lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+			require.Len(t, lines, 4)
+			assert.JSONEq(t, fmt.Sprintf(`{"_type":"metadata","schema_version":"buildkite.tests.dependencies.upload.v1","producer":"bktest","producer_version":%q,"test_runner":"jest","recorder_version":"2","location_prefix":"app/"}`, version.Version), string(lines[0]))
+			var shared struct {
+				Type         string            `json:"_type"`
+				Fingerprints map[string]string `json:"fingerprints"`
+			}
+			require.NoError(t, json.Unmarshal(lines[1], &shared))
+			assert.Equal(t, "fingerprints", shared.Type)
+			assert.Equal(t, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", shared.Fingerprints["file:a.js"])
+			var a, b map[string]any
+			require.NoError(t, json.Unmarshal(lines[2], &a))
+			require.NoError(t, json.Unmarshal(lines[3], &b))
+			for _, record := range []map[string]any{a, b} {
+				assert.Equal(t, "record", record["_type"])
+				keys, ok := record["dependency_keys"].([]any)
+				require.True(t, ok)
+				assert.Contains(t, keys, "runtime:node")
+				for _, key := range keys {
+					assert.Contains(t, shared.Fingerprints, key)
+				}
+			}
+			assert.Equal(t, "a.js", a["selector"])
+			assert.Equal(t, "b.js", b["selector"])
+			assert.Equal(t, true, a["failed_on_any_attempt"])
+			assert.Contains(t, a["dependency_keys"], "file:first")
+			assert.NotContains(t, b["dependency_keys"], "file:first")
+			assert.NotContains(t, b, "result")
+			assert.Equal(t, "no_record", b["incomplete_reason"])
+			if tc.retries > 0 {
+				assert.Equal(t, "passed", a["result"])
+				assert.Contains(t, a["dependency_keys"], "file:second")
+				assert.Equal(t, "child_process,worker_thread", a["incomplete_reason"])
+			} else {
+				assert.Equal(t, "failed", a["result"])
+			}
+		})
+	}
+}
+
+func TestCheckoutRootFindsRepositoryAboveWorkspace(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	workspace := filepath.Join(root, "packages", "web")
+	require.NoError(t, os.MkdirAll(workspace, 0o755))
+	t.Chdir(workspace)
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline")
+
+	_, err = checkoutRoot()
+	require.Error(t, err, "a workspace isn't the repository root")
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+	got, err := checkoutRoot()
+	require.NoError(t, err)
+	assert.Equal(t, root, got)
+}
