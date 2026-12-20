@@ -26,27 +26,31 @@ func TestRunJestDependencyUpload(t *testing.T) {
 	t.Chdir(root)
 	require.NoError(t, os.Mkdir(".git", 0o755))
 	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+	t.Setenv("BUILDKITE", "true")
+	t.Setenv("BUILDKITE_JOB_ID", "job")
+	t.Setenv("BUILDKITE_TEST_ENGINE_OIDC", "true")
 	t.Setenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH", "main")
 	t.Setenv("BUILDKITE_SOURCE", "webhook")
 	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
 	t.Setenv("BUILDKITE_TAG", "")
 	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
-	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
 	require.NoError(t, os.WriteFile("tests.txt", []byte("a.js\nb.js\n"), 0600))
 	require.NoError(t, os.WriteFile("a.js", nil, 0600))
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')
 const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
-fs.mkdirSync(dir, {recursive: true})
 const retry = process.argv[2] === 'retry'
 const status = retry ? 'passed' : 'failed'
 const name = path.resolve('a.js')
-fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
-  version: 1, test_runner: 'jest', test_runner_version: '30', recorder_version: '2',
-  runtime_version: process.versions.node, test_file: name, partial_run: retry,
-  files: [name, path.resolve(retry ? 'second' : 'first')], dirs: [], globs: [],
-  incomplete_reason: retry ? 'child_process' : 'worker_thread'
-}))
+if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1') {
+  fs.mkdirSync(dir, {recursive: true})
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
+    version: 1, test_runner: 'jest', test_runner_version: '30', recorder_version: '2',
+    runtime_version: process.versions.node, test_file: name, partial_run: retry,
+    files: [name, path.resolve(retry ? 'second' : 'first')], dirs: [], globs: [],
+    incomplete_reason: retry ? 'child_process' : 'worker_thread'
+  }))
+}
 const testResults = [{name, status, assertionResults: [{title:'example', status}]}]
 if (!retry) testResults.push({name:path.resolve('b.js'), status:'pending', assertionResults:[{title:'skip',status:'pending'}]})
 if (process.env.JEST_REPORT_MODE === 'skipped') testResults[0] = {...testResults[1], name}
@@ -65,9 +69,10 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
 		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
 		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", ""},
-		{"non-default branch", 0, 0, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
-		{"listed branch", 0, 202, "BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES", "release, main"},
-		{"unlisted branch", 0, 0, "BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES", "release"},
+		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
+		{"local recording", 0, 0, "BUILDKITE", ""},
+		{"no OIDC", 0, 0, "BUILDKITE_TEST_ENGINE_OIDC", "false"},
+		{"missing job ID", 0, 0, "BUILDKITE_JOB_ID", ""},
 		{"host checkout path in a container", 0, 202, "BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline"},
 		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
 		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},
@@ -77,6 +82,14 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			if tc.env != "" {
 				t.Setenv(tc.env, tc.value)
 			}
+			local := os.Getenv("BUILDKITE") == ""
+			if local {
+				t.Setenv("BUILDKITE_JOB_ID", "")
+				t.Setenv("BUILDKITE_SOURCE", "")
+				t.Setenv("BUILDKITE_TEST_ENGINE_OIDC", "false")
+			}
+			records := t.TempDir()
+			t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", records)
 			log := captureJobLog(t, "bktest/run")
 			var uploads [][]byte
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,11 +112,18 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				TestRunner: "jest", ResultPath: "result.json", MaxRetries: tc.retries,
 				TestCommand: "node run.js first {{resultPath}} {{testExamples}}", RetryCommand: "node run.js retry {{resultPath}} {{testNamePattern}}",
 				ServerBaseURL: server.URL, UploadBaseURL: server.URL, Identifier: "plan", Parallelism: 1,
-				JobID: "job", Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
-				OIDC: true, BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
+				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
+				OIDC: os.Getenv("BUILDKITE_TEST_ENGINE_OIDC") == "true", BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
 			}
 			err := Run(t.Context(), cfg, "tests.txt")
 			server.Close()
+			attempts, readErr := os.ReadDir(records)
+			require.NoError(t, readErr)
+			if tc.response != 0 || local || tc.env == "JEST_REPORT_MODE" {
+				assert.Len(t, attempts, tc.retries+1)
+			} else {
+				assert.Empty(t, attempts)
+			}
 			if tc.retries == 0 && tc.value != "skipped" {
 				var exit *exec.ExitError
 				require.ErrorAs(t, err, &exit)

@@ -26,7 +26,7 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) from the pipeline's default branch.
+> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) on eligible Buildkite jobs.
 
 Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
@@ -38,13 +38,7 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-With recording enabled, `bktest run` uploads on pushes and scheduled builds on the pipeline's default branch. It skips pull requests, tags and jobs using `--no-oidc`.
-
-To replace the default branch with a list of upload branches:
-
-```sh
-export BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES=main,release
-```
+Outside Buildkite, `bktest run` records locally without uploading. In Buildkite, it records and attempts to upload on pushes and scheduled builds on any branch. It skips both steps for pull requests, tags and jobs using `--no-oidc`.
 
 Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes.
 

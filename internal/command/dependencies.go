@@ -19,6 +19,27 @@ import (
 	"github.com/buildkite/bktest/v3/internal/version"
 )
 
+func configureJestRecording(cfg *config.Config) {
+	const flag = "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES"
+	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
+		return
+	}
+	// Outside Buildkite, keep recording locally without requiring job credentials.
+	if cfg.JobID == "" && os.Getenv("BUILDKITE") != "true" {
+		return
+	}
+	source := os.Getenv("BUILDKITE_SOURCE")
+	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
+	if cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
+		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false") {
+		return
+	}
+	if cfg.TestProcessEnv == nil {
+		cfg.TestProcessEnv = make(map[string]string)
+	}
+	cfg.TestProcessEnv[flag] = "0"
+}
+
 func hasDependencyResult(result *runner.RunResult) bool {
 	for _, receipt := range result.Dependencies {
 		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
@@ -29,22 +50,7 @@ func hasDependencyResult(result *runner.RunResult) bool {
 }
 
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if !hasDependencyResult(result) {
-		return nil
-	}
-	// Test Engine checks the signed branch claim against the suite's OIDC policy.
-	// Skip branches it will refuse before fingerprinting and sending the map.
-	branches := os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES")
-	if branches == "" {
-		branches = os.Getenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH")
-	}
-	trusted := slices.ContainsFunc(strings.Split(branches, ","), func(branch string) bool {
-		return strings.TrimSpace(branch) == cfg.Branch
-	})
-	source := os.Getenv("BUILDKITE_SOURCE")
-	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	if !cfg.OIDC || cfg.JobID == "" || cfg.Branch == "" || !trusted ||
-		(source != "webhook" && source != "schedule") || os.Getenv("BUILDKITE_TAG") != "" || (pr != "" && pr != "false") {
+	if cfg.JobID == "" || !hasDependencyResult(result) {
 		return nil
 	}
 
