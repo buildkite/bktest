@@ -1,6 +1,5 @@
 # Changelog
 ## Unreleased
-- Fix retried `bktest pool run` jobs repeatedly asking for retries while the original run is still active. This requires a Test Scheduler that reports whether the pool has been retried.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
