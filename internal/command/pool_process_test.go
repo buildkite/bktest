@@ -601,6 +601,83 @@ func TestJobRetrySchedulerLeasesRetriesWhenOriginalRunEnds(t *testing.T) {
 	}
 }
 
+func TestJobRetrySchedulerPollsAfterEmptyLease(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pool   string
+		legacy bool
+	}{
+		{"original run ends", `{"id":"p","state":"consumed","retried":false}`, false},
+		{"missed consumed", `{"id":"p","state":"consuming","retried":true}`, false},
+		{"older server", `{"id":"p","state":"consuming"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests []string
+			ordinary, polls := 0, 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch strings.TrimPrefix(r.URL.Path, "/v2/organizations/org/test-scheduler/pools/p") {
+				case "/leases/retry":
+					requests = append(requests, "retry")
+					if len(requests) == 1 {
+						w.WriteHeader(http.StatusConflict)
+						fmt.Fprint(w, `{"code":"ORIGINAL_RUN_ACTIVE"}`)
+						return
+					}
+				case "/leases":
+					requests = append(requests, "ordinary")
+					ordinary++
+					if ordinary != 3 {
+						fmt.Fprint(w, `{"lease":null,"pool":{"id":"p","state":"consuming"}}`)
+						return
+					}
+				case "":
+					requests = append(requests, "show")
+					polls++
+					if polls <= 2 {
+						fmt.Fprint(w, `{"id":"p","state":"consuming","retried":false}`)
+					} else {
+						fmt.Fprint(w, tc.pool)
+					}
+					return
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					return
+				}
+				fmt.Fprintf(w, `{"lease":{"id":%q},"pool":{"id":"p","state":"consuming"}}`, r.Header.Get("Idempotency-Key"))
+			}))
+			defer server.Close()
+			scheduler := &jobRetryScheduler{Client: api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org"})}
+			acquire := func() *api.Lease {
+				t.Helper()
+				response, err := scheduler.AcquireLease(t.Context(), "p")
+				if err != nil || response.Pool.State != "consuming" {
+					t.Fatalf("response=%+v err=%v", response, err)
+				}
+				return response.Lease
+			}
+			for range 2 {
+				if acquire() != nil {
+					t.Fatalf("expected two empty leases, got %v", requests)
+				}
+			}
+			if lease := acquire(); lease == nil || lease.Retry {
+				t.Fatalf("expected ordinary work, got %v", requests)
+			}
+			lease := acquire()
+			if tc.legacy {
+				if lease != nil {
+					t.Fatal("expected an empty lease before probing again")
+				}
+				lease = acquire()
+			}
+			want := []string{"retry", "ordinary", "show", "ordinary", "show", "ordinary", "ordinary", "show", "retry"}
+			if lease == nil || !lease.Retry || !slices.Equal(requests, want) {
+				t.Fatalf("expected retry work after %v, got %v", want, requests)
+			}
+		})
+	}
+}
+
 func TestPoolExecUsesDedicatedSchedulerAndReusesSnapshot(t *testing.T) {
 	gets := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -405,11 +405,21 @@ func (r *jobRetryScheduler) AcquireLease(ctx context.Context, poolID string) (ap
 	if err != nil || response.Lease != nil || !r.originalRun {
 		return response, err
 	}
-	// Check again whether the original run is over before the next empty lease.
-	r.originalRun = false
 	if response.Pool.State != "consumed" {
-		return response, nil
+		// Another job may have reopened the pool between polls. Only
+		// GetPool distinguishes that retry round from the original run.
+		pool, err := r.GetPool(ctx, poolID)
+		if err != nil {
+			return response, err
+		}
+		retryActive := pool.State == "consuming" && pool.Retried != nil && *pool.Retried
+		if pool.State != "consumed" && !retryActive {
+			// Older servers omit retried. Probe again on the next acquisition.
+			r.originalRun = pool.Retried != nil
+			return response, nil
+		}
 	}
+	r.originalRun = false
 	if retryResponse, ok, err := r.acquireRetryLocked(ctx, poolID); ok || err != nil {
 		return retryResponse, err
 	}
