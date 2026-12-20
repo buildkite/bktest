@@ -1,7 +1,7 @@
 # Changelog
 ## Unreleased
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
-- Add experimental [Jest dependency recording](./docs/jest.md#record-dependencies), disabled by default. When enabled, `bktest run` sends dependency maps from the pipeline's default branch to Test Engine without changing which tests run. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES` to upload from other branches the suite's OIDC policy trusts.
+- Add opt-in [Jest dependency recording](./docs/jest.md#record-dependencies). `bktest run` uploads dependency maps from [trusted branches](./docs/jest.md#upload-dependencies) without changing which tests run.
 
 ## 3.9.0 - 2026-12-15
 - Recover work from lost pool workers sooner by reducing the default lease lifetime from ten minutes to three. [Configure the lifetime](./docs/pool-run.md#choose-a-lease-lifetime) if workers need more time to recover from network interruptions.

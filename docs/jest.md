@@ -38,13 +38,17 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the Buildkite job on trusted branches.
+With recording enabled, `bktest run` uploads on pushes and scheduled builds on the pipeline's default branch. It skips pull requests, tags and jobs using `--no-oidc`.
 
-Match `build_branch` by exact name (for example, `main`) or with an `in` list. Also match `pipeline_slug`, so other pipelines in your organization can't upload from a branch with the same name. Only the first matching statement applies, so put the branch-specific statement before broader rules and include the other scopes the job needs.
+To replace the default branch with a list of upload branches:
 
-`bktest run` sends dependency maps from pushes and scheduled builds on the pipeline's default branch, excluding tags and pull requests. To upload from other branches, set `BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES` to a comma-separated list, such as `main,release`, and list the same branches in the policy. Uploads need OIDC, so bktest skips them with `--no-oidc`. If the policy doesn't grant the job permission on that branch, Test Engine refuses the upload and bktest logs a warning.
+```sh
+export BUILDKITE_TEST_ENGINE_DEPENDENCY_BRANCHES=main,release
+```
 
-After the last attempt, bktest sends one map with file paths, fingerprints and test outcomes if at least one test file passed or failed. If every file was skipped or had no reported outcome, bktest skips the upload. Upload errors produce a warning without changing the test exit status. Uploading doesn't change which tests run.
+Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes.
+
+If any file passed or failed, bktest sends one map of paths, fingerprints and outcomes after the final attempt. If the upload fails, bktest warns without changing the exit status. Recording doesn't change which tests run.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:
