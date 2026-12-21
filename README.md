@@ -817,6 +817,10 @@ includes:
   numstat, and the **full `git diff`**, which contains your source changes
 - context fields (branch name, base branch, pipeline slug, build UUID)
 
+With `--selection-strategy dependency_map`, `bktest run` and `bktest plan`
+collect commit and context fields but skip all diff data. They send dependency
+fingerprints even when you opt out of Git metadata collection.
+
 To opt out, for example because of large diffs, request size, or not wanting
 to send source diffs, pass `--collect-git-metadata=false` or set:
 

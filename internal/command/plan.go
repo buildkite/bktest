@@ -261,10 +261,7 @@ func makeFallbackPlan(cfg *config.Config) plan.TestPlan {
 // requestTestPlan builds the request parameters and asks the server for a plan,
 // returning the decoded plan and the raw JSON response.
 func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner) (plan.TestPlan, json.RawMessage, error) {
-	// Dependency selection compares fingerprints on the server, without a Git diff.
-	if cfg.SelectionStrategy != "dependency_map" {
-		autoCollectGitMetadata(ctx, cfg, newGitRunner())
-	}
+	autoCollectGitMetadata(ctx, cfg, newGitRunner())
 	params, err := createRequestParam(ctx, cfg, testTargets, *apiClient, testRunner)
 	if err != nil {
 		return plan.TestPlan{}, nil, err
@@ -351,14 +348,15 @@ func autoCollectGitMetadata(ctx context.Context, cfg *config.Config, runner git.
 	// Use user-provided base_branch from --metadata if present
 	explicit := cfg.Metadata["base_branch"]
 	remote := cfg.Remote
+	includeDiff := cfg.SelectionStrategy != "dependency_map"
 	baseBranch, err := git.ResolveBaseBranch(ctx, runner, explicit, remote)
-	if err != nil {
+	if err == nil {
+		debug.Printf("auto-detected base branch: %s", baseBranch)
+	} else if includeDiff {
 		fmt.Fprintln(os.Stderr, "⚠️ Could not resolve base branch for diff metadata. "+
 			"Set --metadata base_branch=<branch> if your repo uses a non-standard default branch.")
-	} else {
-		debug.Printf("auto-detected base branch: %s", baseBranch)
 	}
 
-	autoMetadata := git.CollectPlanMetadata(ctx, runner, baseBranch)
+	autoMetadata := git.CollectPlanMetadata(ctx, runner, baseBranch, includeDiff)
 	cfg.Metadata = git.MergeMetadata(cfg.Metadata, autoMetadata)
 }

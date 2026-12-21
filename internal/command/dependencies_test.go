@@ -18,6 +18,7 @@ import (
 
 	"github.com/buildkite/bktest/v3/internal/api"
 	"github.com/buildkite/bktest/v3/internal/config"
+	"github.com/buildkite/bktest/v3/internal/git"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/version"
 	"github.com/stretchr/testify/assert"
@@ -93,6 +94,7 @@ func TestDependencySelection(t *testing.T) {
 	}{
 		{"run", "change_based", keys, selected, "b c"},
 		{"plan then cached run", "result_reuse", keys, selected, "b c"},
+		{"metadata opt-out", "result_reuse", keys, selected, "b c"},
 		{"nothing selected", "result_reuse", keys, zero, ""},
 		{"error plan", "change_based", keys, `{"tasks":{}}`, "a b c"},
 		{"empty shard", "change_based", keys, `{"tasks":{"0":{"tests":[]}},"selection":{"applied":false,"selected_count":0}}`, "a b c"},
@@ -113,7 +115,20 @@ func TestDependencySelection(t *testing.T) {
 			t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
 			require.NoError(t, os.WriteFile("empty.js", nil, 0600))
 			require.NoError(t, os.WriteFile("files", []byte("a\nb\nc\n"), 0600))
-			withGitRunner(t, &failingGitRunner{t: t})
+			collect := tc.name != "recording alone" && tc.name != "metadata opt-out"
+			if collect {
+				t.Setenv("BUILDKITE_BUILD_ID", "build-1")
+				withGitRunner(t, &git.FakeGitRunner{Responses: map[string]string{
+					"rev-parse --git-dir":                           ".git",
+					"symbolic-ref --short refs/remotes/origin/HEAD": "origin/main",
+					"log -1 --format=" + git.MetadataFormat:         "abc123" + strings.Repeat("\x1f", 8) + "message\x1e",
+					"merge-base origin/main HEAD":                   "base",
+					"diff --no-ext-diff base HEAD":                  "source changes",
+					"diff --no-ext-diff --name-only base HEAD":      "empty.js",
+				}})
+			} else {
+				withGitRunner(t, &failingGitRunner{t: t})
+			}
 			var cached string
 			var lookups, posts int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +154,17 @@ func TestDependencySelection(t *testing.T) {
 					posts++
 					var body map[string]json.RawMessage
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					if collect {
+						var metadata map[string]string
+						assert.NoError(t, json.Unmarshal(body["metadata"], &metadata))
+						assert.Equal(t, "abc123", metadata["commit_sha"])
+						assert.Equal(t, "origin/main", metadata["base_branch"])
+						assert.Equal(t, "build-1", metadata["build_uuid"])
+						assert.NotContains(t, metadata, "git_diff")
+						assert.NotContains(t, metadata, "files_changed")
+					} else {
+						assert.NotContains(t, body, "metadata")
+					}
 					assert.JSONEq(t, `{"selectors":[{"value":"a"},{"value":"b"},{"value":"c"}]}`, string(body["tests"]))
 					if tc.lookup == keys && posts == 1 {
 						assert.JSONEq(t, `{"strategy":"dependency_map","params":{"mode":"`+tc.mode+`"}}`, string(body["selection"]))
@@ -157,6 +183,10 @@ func TestDependencySelection(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := getConfig()
+			cfg.Remote = "origin"
+			if tc.name == "metadata opt-out" {
+				cfg.CollectGitMetadata = new(false)
+			}
 			cfg.ServerBaseURL, cfg.LocationPrefix, cfg.Parallelism = server.URL, "app/", 1
 			cfg.TestRunner, cfg.TestCommand = "custom", `sh -c 'echo "$@" > ran' sh {{testExamples}}`
 			if tc.name == "recording alone" {
