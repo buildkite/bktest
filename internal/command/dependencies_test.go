@@ -6,18 +6,79 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/buildkite/bktest/v3/internal/api"
 	"github.com/buildkite/bktest/v3/internal/config"
+	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFetchDependencyFingerprints(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+	web := filepath.Join(root, "packages", "web")
+	require.NoError(t, os.MkdirAll(web, 0755))
+	t.Chdir(web)
+	require.NoError(t, os.WriteFile("a.js", []byte("original"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "yarn.lock"), nil, 0600))
+	result := runner.RunResult{Dependencies: map[string]*runner.DependencyReceipt{
+		"a.js": {
+			Selector: "a.js", Files: []string{filepath.Join(web, "a.js")},
+			Dirs: []string{web}, Globs: []string{filepath.ToSlash(web) + "/*.js"},
+		},
+	}}
+	recorded := result.FingerprintJestDependencies(root)["a.js"].Fingerprints
+	for _, key := range []string{"file:packages/web/a.js", "dir:packages/web", "glob:packages/web/*.js", "runtime:node", "file:yarn.lock"} {
+		require.Contains(t, recorded, key)
+	}
+	require.Equal(t, "absent", recorded["file:package.json"])
+	// A regular file cannot be read as a directory. Omit that key, not the whole map.
+	keys := append(slices.Sorted(maps.Keys(recorded)), "dir:packages/web/a.js")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "GET", r.Method)
+		assert.Equal(t, "/v2/analytics/organizations/org/suites/suite/dependency_map/keys", r.URL.Path)
+		assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+		assert.Equal(t, "flags + &", r.URL.Query().Get("variant"))
+		assert.Equal(t, "packages/web/", r.URL.Query().Get("location_prefix"))
+		json.NewEncoder(w).Encode(map[string][]string{"keys": keys})
+	}))
+	defer server.Close()
+	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org", AccessToken: "token"})
+	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/")
+	require.NoError(t, err)
+	require.Equal(t, recorded, got)
+
+	require.NoError(t, os.WriteFile("a.js", []byte("changed"), 0600))
+	got, err = FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/")
+	require.NoError(t, err)
+	assert.Equal(t, result.FingerprintJestDependencies(root)["a.js"].Fingerprints, got)
+	assert.NotEqual(t, recorded["file:packages/web/a.js"], got["file:packages/web/a.js"])
+}
+
+func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.URL.RawQuery)
+		fmt.Fprint(w, `{"keys":[]}`)
+	}))
+	defer server.Close()
+	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org"})
+	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "", "")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{}, got)
+}
 
 func TestRunJestDependencyUpload(t *testing.T) {
 	agent, err := filepath.Abs("../config/mock-buildkite-agent")
