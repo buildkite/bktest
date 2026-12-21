@@ -46,7 +46,7 @@ var globLiteral = regexp.MustCompile(`[\\*?\[\]{}~]`)
 
 // Jest can load config before the recorder starts. Include the working directory
 // and its ancestors up to the checkout root, where a workspace may share a lockfile.
-func (s snapshot) jestGlobals(root string) (map[string]string, bool) {
+func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if s.repo == nil {
 		return nil, false
 	}

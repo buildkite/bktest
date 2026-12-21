@@ -20,11 +20,13 @@ func TestFingerprintDependencies(t *testing.T) {
 	require.NoError(t, os.WriteFile("src/a.js", []byte("abc"), 0644))
 	require.NoError(t, os.WriteFile("src/a/b.js", nil, 0644))
 	const glob = "glob:src/**/*.js"
-	keys := []string{glob, "file:src/a/b.js", "file:src/new.js", "dir:src", "dir:missing", "glob:missing/**"}
+	const recursive = "glob:**/*.js"
+	keys := []string{glob, recursive, "file:src/a/b.js", "file:src/new.js", "dir:src", "dir:missing", "glob:missing/**"}
 	before := FingerprintDependencies(root, keys)
 	// a.js sorts before a/b.js, opposite to directory walk order.
 	require.Equal(t, map[string]string{
 		glob:              "f82f940d8e6872e929db9906a14a033d9a08ce9b",
+		recursive:         "f82f940d8e6872e929db9906a14a033d9a08ce9b",
 		"dir:src":         "012d10b3ce8830fb45c752b95e44170dcda390cb",
 		"file:src/a/b.js": emptyBlob,
 		"file:src/new.js": "absent",
@@ -40,10 +42,12 @@ func TestFingerprintDependencies(t *testing.T) {
 	after := FingerprintDependencies(root, keys)
 	assert.NotEqual(t, before["file:src/a/b.js"], after["file:src/a/b.js"])
 	assert.Equal(t, before[glob], after[glob])
+	assert.Equal(t, after[glob], after[recursive])
 	assert.Equal(t, before["dir:src"], after["dir:src"])
 	require.NoError(t, os.Rename("src/a.js", "src/new.js"))
 	renamed := FingerprintDependencies(root, keys)
 	assert.NotEqual(t, after[glob], renamed[glob])
+	assert.Equal(t, renamed[glob], renamed[recursive])
 	assert.NotEqual(t, after["dir:src"], renamed["dir:src"])
 	assert.Equal(t, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f", renamed["file:src/new.js"])
 }
@@ -58,7 +62,7 @@ func TestFingerprintUnavailableInputs(t *testing.T) {
 	require.NoError(t, os.Symlink("../outside", "escape"))
 	got := FingerprintDependencies(root, []string{
 		"file:alias", "file:broken", "file:escape", "glob:esc*", "file:../outside", "file:/absolute",
-		"dir:labels", "file:.", "glob:[abc", "runtime:node", "runtime:unknown", "env:PATH",
+		"dir:labels", "file:.", "glob:[abc", "glob:**/no-match", "runtime:node", "runtime:unknown", "env:PATH",
 	})
 	assert.Equal(t, map[string]string{
 		"file:alias":  "f04aaf82a00323718412dc713f231e108921aaeb",
