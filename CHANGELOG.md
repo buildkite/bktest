@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add experimental dependency-based test selection to `bktest run` and `bktest plan` with `--selection-strategy dependency_map` and `--selection-param mode=change_based` or `mode=result_reuse`. Requires Test Engine support.
 - Speed up Jest dependency fingerprinting on large checkouts, reducing the wait before uploads.
 
 ## 3.10.0 - 2026-12-17

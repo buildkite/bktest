@@ -39,6 +39,21 @@ func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteS
 	return runner.FingerprintDependencies(root, keys), nil
 }
 
+func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) *api.DependencyMapParams {
+	switch cfg.SelectionParams["mode"] {
+	case "change_based", "result_reuse":
+	default:
+		printWarning(os.Stderr, "Dependency selection requires --selection-param mode=change_based or mode=result_reuse. Requesting the full suite.")
+		return nil
+	}
+	fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, "", cfg.LocationPrefix)
+	if err != nil || len(fingerprints) == 0 {
+		printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
+		return nil
+	}
+	return &api.DependencyMapParams{Fingerprints: fingerprints}
+}
+
 func configureJestRecording(cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {

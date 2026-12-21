@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,8 +38,6 @@ var (
 func Plan(ctx context.Context, cfg *config.Config, testFileList string, outputFormat PlanOutput, template string) error {
 	printPlanningRequest(os.Stderr, cfg)
 
-	autoCollectGitMetadata(ctx, cfg, newGitRunner())
-
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
 		return err
@@ -65,7 +64,7 @@ func Plan(ctx context.Context, cfg *config.Config, testFileList string, outputFo
 
 	testPlan, err := createTestPlan(ctx, cfg, testTargets, apiClient, testRunner)
 	if err != nil {
-		if handledErr := handleError(err); handledErr != nil {
+		if handledErr := handlePlanError(cfg, err); handledErr != nil {
 			return handledErr
 		}
 	}
@@ -152,7 +151,7 @@ func planOut(ctx context.Context, cfg *config.Config, testTargets []string, apiC
 		// Fatal errors (auth, forbidden, bad request) are returned; soft
 		// errors (timeout, billing, disabled, not found) fall through to a
 		// locally-computed fallback since the server returned nothing.
-		if handledErr := handleError(err); handledErr != nil {
+		if handledErr := handlePlanError(cfg, err); handledErr != nil {
 			return handledErr
 		}
 		return emitLocalFallback(out, cfg)
@@ -163,7 +162,7 @@ func planOut(ctx context.Context, cfg *config.Config, testTargets []string, apiC
 	// server's actual response. We warn on stderr, but not via warnErrorPlan:
 	// that appends a "falling back to non-intelligent splitting" notice, which
 	// is untrue here since we emit the server's plan rather than a fallback.
-	if len(testPlan.Tasks) == 0 && !testPlan.SelectedNothing() {
+	if emptyPlan(cfg, testPlan) {
 		fmt.Fprintln(os.Stderr, "⚠️ The Test Engine API returned an empty plan.")
 	}
 
@@ -260,15 +259,61 @@ func makeFallbackPlan(cfg *config.Config) plan.TestPlan {
 }
 
 // requestTestPlan builds the request parameters and asks the server for a plan,
-// returning the decoded plan and the raw JSON response. It applies no fallback:
-// callers decide how to handle an error or an empty (error) plan.
+// returning the decoded plan and the raw JSON response.
 func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner) (plan.TestPlan, json.RawMessage, error) {
+	// Dependency selection compares fingerprints on the server, without a Git diff.
+	if cfg.SelectionStrategy != "dependency_map" {
+		autoCollectGitMetadata(ctx, cfg, newGitRunner())
+	}
 	params, err := createRequestParam(ctx, cfg, testTargets, *apiClient, testRunner)
 	if err != nil {
 		return plan.TestPlan{}, nil, err
 	}
 
-	return apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
+	if cfg.SelectionStrategy == "dependency_map" {
+		params.DependencyMap = dependencyPlanInputs(ctx, apiClient, cfg)
+		if params.DependencyMap == nil {
+			params.Selection = nil
+		}
+	}
+	p, raw, err := apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
+	// Older servers may reject the experimental request. Retry once
+	// without selection so an unrelated bad request still surfaces.
+	if _, rejected := errors.AsType[*api.BadRequestError](err); rejected && params.DependencyMap != nil {
+		printWarning(os.Stderr, "Test Engine rejected dependency selection. Requesting the full suite.")
+		params.Selection = nil
+		params.DependencyMap = nil
+		return apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
+	}
+	return p, raw, err
+}
+
+func handlePlanError(cfg *config.Config, err error) error {
+	if cfg.SelectionStrategy == "dependency_map" {
+		_, syntax := errors.AsType[*json.SyntaxError](err)
+		_, invalidType := errors.AsType[*json.UnmarshalTypeError](err)
+		if syntax || invalidType {
+			printWarn("Invalid plan", "Could not decode the dependency plan.")
+			return nil
+		}
+	}
+	return handleError(err)
+}
+
+// Empty shards alone don't establish that selection succeeded.
+func emptyPlan(cfg *config.Config, p plan.TestPlan) bool {
+	if p.SelectedNothing() {
+		return false
+	}
+	if cfg.SelectionStrategy != "dependency_map" {
+		return len(p.Tasks) == 0
+	}
+	for _, task := range p.Tasks {
+		if task != nil && len(task.Tests) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // createTestPlan requests a plan and substitutes a locally-computed fallback
@@ -280,10 +325,7 @@ func createTestPlan(ctx context.Context, cfg *config.Config, testTargets []strin
 		return makeFallbackPlan(cfg), err
 	}
 
-	// The server can return an "error" plan indicated by an empty task list (i.e. `{"tasks": {}}`).
-	// In this case, we should create a fallback plan. A selection that matched
-	// no tests is not an error: the server's plan has nothing to run.
-	if len(testPlan.Tasks) == 0 && !testPlan.SelectedNothing() {
+	if emptyPlan(cfg, testPlan) {
 		warnErrorPlan()
 		return makeFallbackPlan(cfg), nil
 	}

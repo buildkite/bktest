@@ -36,18 +36,23 @@ type SelectionParams struct {
 	Params   map[string]string `json:"params,omitempty"`
 }
 
+type DependencyMapParams struct {
+	Fingerprints map[string]string `json:"fingerprints"`
+}
+
 // TestPlanParams represents the config params sent when fetching a test plan.
 type TestPlanParams struct {
-	Runner         string             `json:"runner"`
-	Identifier     string             `json:"identifier"`
-	Parallelism    int                `json:"parallelism"`
-	MaxParallelism int                `json:"max_parallelism,omitempty"`
-	TargetTime     float64            `json:"target_time,omitempty"`
-	Branch         string             `json:"branch"`
-	LocationPrefix string             `json:"location_prefix,omitempty"`
-	Tests          TestPlanParamsTest `json:"tests"`
-	Selection      *SelectionParams   `json:"selection,omitempty"`
-	Metadata       map[string]string  `json:"metadata,omitempty"`
+	Runner         string               `json:"runner"`
+	Identifier     string               `json:"identifier"`
+	Parallelism    int                  `json:"parallelism"`
+	MaxParallelism int                  `json:"max_parallelism,omitempty"`
+	TargetTime     float64              `json:"target_time,omitempty"`
+	Branch         string               `json:"branch"`
+	LocationPrefix string               `json:"location_prefix,omitempty"`
+	Tests          TestPlanParamsTest   `json:"tests"`
+	Selection      *SelectionParams     `json:"selection,omitempty"`
+	DependencyMap  *DependencyMapParams `json:"dependency_map,omitempty"`
+	Metadata       map[string]string    `json:"metadata,omitempty"`
 }
 
 // CreateTestPlan creates a test plan from the server.

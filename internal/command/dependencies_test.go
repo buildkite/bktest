@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/buildkite/bktest/v3/internal/api"
@@ -78,6 +79,129 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "", "")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{}, got)
+}
+
+func TestDependencySelection(t *testing.T) {
+	const keys = `{"keys":["file:empty.js","file:missing.js","unknown:key"]}`
+	const full = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/a"},{"path":"app/b"},{"path":"app/c"}]}}}`
+	const selected = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/b"},{"path":"app/c"}]}},
+		"selection":{"strategy":"dependency_map","applied":true,"selected_count":2,"candidate_count":3},
+		"reasons":[{"selector":"b","reason":"dependency_changed","changed_keys":["file:empty.js"]},{"selector":"c","reason":"future_reason"}]}`
+	const zero = `{"parallelism":0,"tasks":{},"selection":{"strategy":"dependency_map","applied":true,"selected_count":0}}`
+	for _, tc := range []struct {
+		name, mode, lookup, response, wantRun string
+	}{
+		{"run", "change_based", keys, selected, "b c"},
+		{"plan then cached run", "result_reuse", keys, selected, "b c"},
+		{"nothing selected", "result_reuse", keys, zero, ""},
+		{"error plan", "change_based", keys, `{"tasks":{}}`, "a b c"},
+		{"empty shard", "change_based", keys, `{"tasks":{"0":{"tests":[]}},"selection":{"applied":false,"selected_count":0}}`, "a b c"},
+		{"malformed selection", "result_reuse", keys, `{"tasks":{},"selection":{"applied":"true"}}`, "a b c"},
+		{"rejected strategy", "result_reuse", keys, full, "a b c"},
+		{"unavailable", "change_based", "404", full, "a b c"},
+		{"invalid keys", "result_reuse", `{}`, full, "a b c"},
+		{"no records", "change_based", `{"keys":[]}`, full, "a b c"},
+		{"unusable keys", "change_based", `{"keys":["unknown:key"]}`, full, "a b c"},
+		{"missing mode", "", "", full, "a b c"},
+		{"unknown mode", "future_mode", "", full, "a b c"},
+		{"recording alone", "", "", full, "a b c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			root, err := os.Getwd()
+			require.NoError(t, err)
+			t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+			require.NoError(t, os.WriteFile("empty.js", nil, 0600))
+			require.NoError(t, os.WriteFile("files", []byte("a\nb\nc\n"), 0600))
+			withGitRunner(t, &failingGitRunner{t: t})
+			var cached string
+			var lookups, posts int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/dependency_map/keys"):
+					lookups++
+					assert.Equal(t, "GET", r.Method)
+					assert.Equal(t, "app/", r.URL.Query().Get("location_prefix"))
+					if tc.lookup == "404" {
+						http.Error(w, `{"message":"not found"}`, 404)
+						return
+					}
+					fmt.Fprint(w, tc.lookup)
+				case !strings.HasSuffix(r.URL.Path, "/test_plan"):
+					fmt.Fprint(w, `{}`)
+				case r.Method == "GET":
+					if cached == "" {
+						http.Error(w, `{"message":"not found"}`, 404)
+						return
+					}
+					fmt.Fprint(w, cached)
+				default:
+					posts++
+					var body map[string]json.RawMessage
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					assert.JSONEq(t, `{"selectors":[{"value":"a"},{"value":"b"},{"value":"c"}]}`, string(body["tests"]))
+					if tc.lookup == keys && posts == 1 {
+						assert.JSONEq(t, `{"strategy":"dependency_map","params":{"mode":"`+tc.mode+`"}}`, string(body["selection"]))
+						assert.JSONEq(t, `{"fingerprints":{"file:empty.js":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","file:missing.js":"absent"}}`, string(body["dependency_map"]))
+						if tc.name == "rejected strategy" {
+							http.Error(w, `{"message":"unsupported selection"}`, 400)
+							return
+						}
+					} else {
+						assert.NotContains(t, body, "selection")
+						assert.NotContains(t, body, "dependency_map")
+					}
+					cached = tc.response
+					fmt.Fprint(w, cached)
+				}
+			}))
+			defer server.Close()
+			cfg := getConfig()
+			cfg.ServerBaseURL, cfg.LocationPrefix, cfg.Parallelism = server.URL, "app/", 1
+			cfg.TestRunner, cfg.TestCommand = "custom", `sh -c 'echo "$@" > ran' sh {{testExamples}}`
+			if tc.name == "recording alone" {
+				t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+			} else {
+				cfg.SelectionStrategy = "dependency_map"
+				if tc.mode != "" {
+					cfg.SelectionParams = map[string]string{"mode": tc.mode}
+				}
+			}
+			stderr := captureStderr(t)
+			if tc.name == "plan then cached run" {
+				cfg.PlanOut = "plan.json"
+				require.NoError(t, Plan(t.Context(), cfg, "files", PlanOutputPlanOut, ""))
+				data, err := os.ReadFile(cfg.PlanOut)
+				require.NoError(t, err)
+				assert.JSONEq(t, selected, string(data))
+				cfg.PlanOut = ""
+			}
+			require.NoError(t, Run(t.Context(), cfg, "files"))
+			log := stderr()
+			if tc.lookup == "" {
+				assert.Zero(t, lookups)
+			} else {
+				assert.Equal(t, 1, lookups)
+			}
+			assert.Equal(t, tc.response, cached)
+			if tc.name == "rejected strategy" {
+				assert.Equal(t, 2, posts)
+			} else {
+				assert.Equal(t, 1, posts)
+			}
+			if tc.response == selected {
+				assert.Contains(t, log, "b: dependency_changed (file:empty.js)")
+				assert.Contains(t, log, "c: future_reason")
+			}
+			if tc.wantRun == "" {
+				assert.NoFileExists(t, "ran")
+			} else {
+				data, err := os.ReadFile("ran")
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantRun, strings.TrimSpace(string(data)))
+			}
+		})
+	}
 }
 
 func TestRunJestDependencyUpload(t *testing.T) {

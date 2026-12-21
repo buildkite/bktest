@@ -99,6 +99,16 @@ func PrintSelectionSummary(w io.Writer, p TestPlan, requested map[string]string)
 		fmt.Fprintf(w, "  Effective count: %d\n", *s.EffectiveCount)
 	}
 	printSelectionDurationSummary(w, s)
+	for _, r := range p.Reasons {
+		fmt.Fprintf(w, "  %s: %s", boundedSelectionText(r.Selector), boundedSelectionText(r.Reason))
+		if len(r.ChangedKeys) > 0 {
+			fmt.Fprintf(w, " (%s)", boundedSelectionText(strings.Join(r.ChangedKeys, ", ")))
+		}
+		if r.IncompleteReason != "" {
+			fmt.Fprintf(w, " (%s)", boundedSelectionText(r.IncompleteReason))
+		}
+		fmt.Fprintln(w)
+	}
 }
 
 func printSelectionDurationSummary(w io.Writer, s *SelectionMetadata) {
