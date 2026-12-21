@@ -21,8 +21,12 @@ func New() runnerplugin.Handler { return handler{} }
 
 var (
 	_ runnerplugin.AttemptInterpreter = handler{}
-	_ runnerplugin.BatchReportParser  = handler{}
+	_ runnerplugin.PoolRunner         = handler{}
 )
+
+func (handler) PoolSupport() runnerplugin.PoolSupport {
+	return runnerplugin.PoolSupport{Command: true, RequiresResultPath: true, ReportFormats: []string{"jest-json"}}
+}
 
 func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.ConfigureResponse, error) {
 	c := request.Config

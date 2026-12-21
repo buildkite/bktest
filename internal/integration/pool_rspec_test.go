@@ -160,9 +160,15 @@ func TestPoolRSpec(t *testing.T) {
 	cfg := config.New()
 	cfg.PoolID, cfg.SuiteSlug, cfg.OrganizationSlug = "pool", "suite", "org"
 	cfg.ServerBaseURL, cfg.AccessToken, cfg.OIDC = server.URL, "header.payload.signature", false
+	// The persistent worker runs retries itself. The retry command would
+	// make the tomato example pass if the host ran it instead.
+	cfg.TestRunner, cfg.TestCommand, cfg.RetryCommand = "rspec", "unused", "env RETRY=true rspec"
+	if err := cfg.ValidateForPoolExec(); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	err = command.PoolExec(ctx, &cfg, "", []string{"ruby", "-I", filepath.Join(root, "lib"), filepath.Join(root, "exe/buildkite-rspec"), "--format", "documentation"}, 0, runnerexec.Options{StartupTimeout: 5 * time.Second, BatchTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second})
+	err = command.PoolExec(ctx, &cfg, "", []string{"ruby", "-I", filepath.Join(root, "lib"), filepath.Join(root, "exe/buildkite-rspec"), "--format", "documentation"}, 1, runnerexec.Options{StartupTimeout: 5 * time.Second, BatchTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second})
 	if err == nil || err.Error() != "pool execution: passed attempts: 2; failed attempts: 2; errored attempts: 1" {
 		t.Fatalf("unexpected pool outcome: %v", err)
 	}

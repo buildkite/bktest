@@ -25,6 +25,14 @@ func New() runnerplugin.Handler { return handler{} }
 
 var _ runnerplugin.AttemptInterpreter = handler{}
 
+func (handler) PoolSupport() runnerplugin.PoolSupport {
+	const splitError = "split by example is not supported for Vitest pools"
+	return runnerplugin.PoolSupport{
+		Command: true, RequiresResultPath: true, ReportFormats: []string{"vitest-json"},
+		PlanSplitError: splitError, CommandSplitError: splitError, RequireFileResults: true,
+	}
+}
+
 func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.ConfigureResponse, error) {
 	c := request.Config
 	if c.TestCommand == "" {

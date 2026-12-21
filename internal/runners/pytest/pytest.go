@@ -24,8 +24,41 @@ func New() runnerplugin.Handler { return handler{} }
 var (
 	_ runnerplugin.ExampleDiscoverer  = handler{}
 	_ runnerplugin.AttemptInterpreter = handler{}
-	_ runnerplugin.BatchReportParser  = handler{}
+	_ runnerplugin.PoolRunner         = handler{}
 )
+
+func (handler) PoolSupport() runnerplugin.PoolSupport {
+	return runnerplugin.PoolSupport{
+		Command: true, Persistent: true, ReportFormats: []string{"pytest-json", "pytest-junit"},
+		FailureExitCode: 1, CommandError: poolCommandError,
+		ExampleFile: func(d runnerplugin.TestCase) string {
+			file, _, _ := strings.Cut(d.Path, "::")
+			return file
+		},
+	}
+}
+
+func poolCommandError(command string, persistent bool) string {
+	if persistent {
+		// JUnit scopes don't match the persistent worker's JSON scopes.
+		if strings.Contains(command, "--junit-xml") {
+			return "buildkite-pytest reports JSON; remove --junit-xml"
+		}
+		return ""
+	}
+	// Stopping early would make unreported files look like passes.
+	words, err := shellquote.Split(command)
+	if err == nil {
+		for _, word := range words {
+			option, _, _ := strings.Cut(word, "=")
+			switch option {
+			case "-x", "--exitfirst", "--maxfail", "--sw", "--stepwise", "--sw-skip", "--stepwise-skip":
+				return "pool run doesn't support pytest options that stop at a failure, such as -x, --maxfail or --stepwise"
+			}
+		}
+	}
+	return ""
+}
 
 func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.ConfigureResponse, error) {
 	c := request.Config

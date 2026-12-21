@@ -222,9 +222,10 @@ type AttemptInterpreter interface {
 	InterpretAttempt(InterpretAttemptRequest) (InterpretAttemptResponse, error)
 }
 
-// BatchReportParser is implemented by plugins that support Test Scheduler
-// pools.
-type BatchReportParser interface {
+// PoolRunner is optional. PoolSupport must work before Configure, including
+// during validation when the framework may not be installed.
+type PoolRunner interface {
+	PoolSupport() PoolSupport
 	ParseBatchReport(ParseBatchReportRequest) (ParseBatchReportResponse, error)
 }
 

@@ -1,7 +1,10 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
+	"slices"
 
 	"github.com/buildkite/bktest/v3/internal/runnerplugin"
 	"github.com/buildkite/bktest/v3/internal/runners"
@@ -12,22 +15,36 @@ type ParsedReport = runnerplugin.ParseBatchReportResponse
 
 // Persistent runners identify reports by format, independently of the
 // configured test command and the format used for uploads.
-var batchReportRunners = map[string]string{
-	"rspec-json":      "rspec",
-	"jest-json":       "jest",
-	"vitest-json":     "vitest",
-	"playwright-json": "playwright",
-	"pytest-json":     "pytest",
-	"pytest-junit":    "pytest",
+func ParsePoolReport(format string, data []byte) (ParsedReport, runnerplugin.PoolSupport, error) {
+	for _, newHandler := range runners.Builtin {
+		h, ok := newHandler().(runnerplugin.PoolRunner)
+		if !ok {
+			continue
+		}
+		support := h.PoolSupport()
+		if slices.Contains(support.ReportFormats, format) {
+			report, err := h.ParseBatchReport(runnerplugin.ParseBatchReportRequest{Format: format, Data: data})
+			return report, support, err
+		}
+	}
+	return ParsedReport{}, runnerplugin.PoolSupport{}, fmt.Errorf("unsupported runner report format %q", format)
 }
 
-func ParseNativeReport(format string, data []byte) (ParsedReport, error) {
-	name, ok := batchReportRunners[format]
-	if !ok {
-		return ParsedReport{}, fmt.Errorf("unsupported runner report format %q", format)
+// CheckBatchExit rejects command failures that the native report can't explain.
+// An unreadable report errors the batch when its result is absorbed.
+func (p *PluginRunner) CheckBatchExit(data []byte, exitErr error) error {
+	if exitErr == nil {
+		return nil
 	}
-	parser := runners.Builtin[name]().(runnerplugin.BatchReportParser)
-	return parser.ParseBatchReport(runnerplugin.ParseBatchReportRequest{Format: format, Data: data})
+	report, support, err := ParsePoolReport(p.BatchReportFormat(), data)
+	var exit *exec.ExitError
+	if support.FailureExitCode != 0 && errors.As(exitErr, &exit) && exit.ExitCode() != support.FailureExitCode {
+		return fmt.Errorf("%s exited with %w", p.Name(), exitErr)
+	}
+	if err == nil && !report.ErrorsOutsideTests && len(report.ErroredFiles) == 0 && !slices.ContainsFunc(report.Tests, func(test ReportedTest) bool { return test.Status == TestStatusFailed }) {
+		return fmt.Errorf("%s exited with %w but reported no failed tests", p.Name(), exitErr)
+	}
+	return nil
 }
 
 func (p *PluginRunner) MultiProcessRunner() (MultiProcessRunner, bool) {

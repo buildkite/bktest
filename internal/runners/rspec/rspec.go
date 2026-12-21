@@ -22,8 +22,21 @@ func New() runnerplugin.Handler { return handler{} }
 var (
 	_ runnerplugin.ExampleDiscoverer  = handler{}
 	_ runnerplugin.AttemptInterpreter = handler{}
-	_ runnerplugin.BatchReportParser  = handler{}
+	_ runnerplugin.PoolRunner         = handler{}
 )
+
+func (handler) PoolSupport() runnerplugin.PoolSupport {
+	return runnerplugin.PoolSupport{
+		Persistent: true, ReportFormats: []string{"rspec-json"},
+		MatchTest: func(d runnerplugin.TestCase, test runnerplugin.BatchTest, retry bool) bool {
+			// Retry IDs come from the previous report, so descriptions needn't be unique.
+			if retry && d.Format == runnerplugin.FormatExample && d.Identifier != "" && test.TestCase.Identifier != "" {
+				return strings.TrimPrefix(d.Identifier, "./") == test.TestCase.Identifier
+			}
+			return runnerplugin.MatchesTest(d, test)
+		},
+	}
+}
 
 func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.ConfigureResponse, error) {
 	c := request.Config

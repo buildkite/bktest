@@ -25,8 +25,19 @@ func New() runnerplugin.Handler { return handler{} }
 var (
 	_ runnerplugin.ExampleDiscoverer  = handler{}
 	_ runnerplugin.AttemptInterpreter = handler{}
-	_ runnerplugin.BatchReportParser  = handler{}
+	_ runnerplugin.PoolRunner         = handler{}
 )
+
+func (handler) PoolSupport() runnerplugin.PoolSupport {
+	return runnerplugin.PoolSupport{
+		Command: true, RequiresResultPath: true, ReportFormats: []string{"playwright-json"},
+		// A file:line retry runs every project, so only files can be leased.
+		PlanSplitError: "split by example is not supported for Playwright pools",
+		RelatedRetry: func(d runnerplugin.TestCase, test runnerplugin.BatchTest) bool {
+			return d.Path == test.TestCase.Path
+		},
+	}
+}
 
 func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.ConfigureResponse, error) {
 	c := request.Config

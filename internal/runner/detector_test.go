@@ -42,3 +42,27 @@ func TestRetryFileFilters(t *testing.T) {
 		})
 	}
 }
+
+func TestPoolRetryCommand(t *testing.T) {
+	for _, tc := range []struct{ runner, path string }{
+		{"playwright", "cart test.spec.ts:12"},
+		{"pytest", "test_cart.py::test_total[two items]"},
+	} {
+		for _, retry := range []string{"", "custom-retry {{testExamples}}"} {
+			t.Run(tc.runner+"/"+retry, func(t *testing.T) {
+				r, err := DetectPoolRunner(&config.Config{TestRunner: tc.runner, TestCommand: "custom-test {{testExamples}}", RetryCommand: retry, ResultPath: "results"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := "custom-test"
+				if retry != "" {
+					want = "custom-retry"
+				}
+				name, args, err := r.CommandNameAndArgs([]plan.TestCase{{Format: plan.TestCaseFormatExample, Path: tc.path}}, true)
+				if err != nil || name != want || len(args) != 1 || args[0] != tc.path {
+					t.Fatalf("retry = %q %q, %v; want %q with one argument %q", name, args, err, want, tc.path)
+				}
+			})
+		}
+	}
+}

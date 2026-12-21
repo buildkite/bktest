@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"slices"
 	"syscall"
 	"time"
 
@@ -112,7 +111,6 @@ func consumeBatches(ctx context.Context, source *poolSource, run func(ctx contex
 // the batch report. Failures without a usable report are errored results.
 func runPoolCommand(ctx context.Context, testRunner *runner.PluginRunner, batch runnerexec.Batch, retry bool) runnerexec.Result {
 	format := testRunner.BatchReportFormat()
-	pytest := format == "pytest-json" || format == "pytest-junit"
 	errored := func(message string, args ...any) runnerexec.Result {
 		fmt.Printf("Buildkite Test Engine Client: "+message+"\n", args...)
 		return runnerexec.Result{Status: "errored", ReportFormat: format}
@@ -139,18 +137,8 @@ func runPoolCommand(ctx context.Context, testRunner *runner.PluginRunner, batch 
 	}
 	// An unreadable report errors the batch when its result is absorbed.
 	testRunner.RecordRetryNames(report)
-	// Like bktec run, pytest exiting other than for failed tests, such as when
-	// it's interrupted, is an error even if the report has failed tests.
-	if exitCode := new(exec.ExitError); pytest && errors.As(exitErr, &exitCode) && exitCode.ExitCode() != 1 {
-		return errored("%s exited with %v", testRunner.Name(), exitErr)
-	}
-	if exitErr != nil {
-		// Like bktec run, a non-zero exit fails the batch even if every test
-		// passed, such as when Jest's coverage threshold isn't met.
-		parsed, err := runner.ParseNativeReport(format, report)
-		if err == nil && !parsed.ErrorsOutsideTests && len(parsed.ErroredFiles) == 0 && !slices.ContainsFunc(parsed.Tests, func(test runner.ReportedTest) bool { return test.Status == runner.TestStatusFailed }) {
-			return errored("%s exited with %v but reported no failed tests", testRunner.Name(), exitErr)
-		}
+	if err := testRunner.CheckBatchExit(report, exitErr); err != nil {
+		return errored("%v", err)
 	}
 	return runnerexec.Result{Status: "completed", ReportFormat: format, Report: report}
 }

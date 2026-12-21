@@ -20,6 +20,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
+	"github.com/buildkite/bktest/v3/internal/runners"
 )
 
 func poolReport(examples string, count, loadErrors int) runnerexec.Result {
@@ -67,7 +68,7 @@ func TestPoolResultsSharedExampleBelongsToOwningSpec(t *testing.T) {
 	if got := r.final(); !reflect.DeepEqual(got, []api.AttemptResult{{AttemptID: "shared", Result: "passed"}, {AttemptID: "spell", Result: "passed"}}) {
 		t.Fatalf("shared example marked both attempts errored: %v", got)
 	}
-	if matchesReportedTest(plan.TestCase{Format: "file", Path: "spec/specs_with_shared_examples_spec.rb"}, runner.ReportedTest{Selector: "spec/specs_with_shared_examples_spec.rb.old"}) {
+	if runners.PoolSupport("rspec").Matches(plan.TestCase{Format: "file", Path: "spec/specs_with_shared_examples_spec.rb"}, runner.ReportedTest{Selector: "spec/specs_with_shared_examples_spec.rb.old"}, false) {
 		t.Fatal("matched an unrelated file prefix")
 	}
 }
@@ -220,7 +221,7 @@ func TestPoolSummaryKeepsSameNamedExamplesWithDifferentRunnableIDs(t *testing.T)
 		{TestCase: plan.TestCase{Identifier: "spec/a_spec.rb[1:1]", Path: "spec/a_spec.rb[1:1]", Scope: "Suite", Name: "same name"}, Selector: "spec/a_spec.rb"},
 		{TestCase: plan.TestCase{Identifier: "spec/a_spec.rb[1:2]", Path: "spec/a_spec.rb[1:2]", Scope: "Suite", Name: "same name"}, Selector: "spec/a_spec.rb"},
 	}
-	if reportedTestKey(tests[0]) == reportedTestKey(tests[1]) {
+	if tests[0].Key() == tests[1].Key() {
 		t.Fatal("distinct runnable examples share a summary key")
 	}
 }
