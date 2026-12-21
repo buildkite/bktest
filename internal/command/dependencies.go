@@ -19,6 +19,26 @@ import (
 	"github.com/buildkite/bktest/v3/internal/version"
 )
 
+// FetchDependencyFingerprints is experimental. Only explicit callers fetch keys;
+// recording dependencies does not opt a build into reading them.
+func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, variant, locationPrefix string) (map[string]string, error) {
+	// Don't spend the full plan retry budget on an optional lookup.
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	keys, err := client.FetchDependencyKeys(ctx, suiteSlug, variant, locationPrefix)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return map[string]string{}, nil
+	}
+	root, err := checkoutRoot()
+	if err != nil {
+		return nil, err
+	}
+	return runner.FingerprintDependencies(root, keys), nil
+}
+
 func configureJestRecording(cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
