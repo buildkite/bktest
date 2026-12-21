@@ -14,7 +14,7 @@ import (
 	"github.com/kballard/go-shellquote"
 )
 
-type handler struct{}
+type handler struct{ runnerplugin.BatchMatcher }
 
 // New returns the Jest handler.
 func New() runnerplugin.Handler { return handler{} }

@@ -8,17 +8,21 @@ type PoolSupport struct {
 	RequiresResultPath                bool
 	PlanSplitError, CommandSplitError string
 	CommandError                      func(command string, persistent bool) string
-	// FailureExitCode, when nonzero, is the only nonzero exit that can
-	// be explained by failed tests in a command's report.
-	FailureExitCode int
-
-	// Overrides for frameworks whose selectors differ from the defaults.
-	MatchTest   func(TestCase, BatchTest, bool) bool
-	ExampleFile func(TestCase) string
-	// Related retries ran as a side effect, not as the requested example.
-	RelatedRetry       func(TestCase, BatchTest) bool
-	RequireFileResults bool
 }
+
+// Match describes one candidate. Only the host knows whether it is unique.
+type Match int
+
+const (
+	NoMatch Match = iota
+	DirectMatch
+	// RelatedMatch counts toward the same attempt but doesn't satisfy the retry.
+	RelatedMatch
+)
+
+// BatchMatcher provides the common selector rules. Handlers can override
+// either method without changing how the host accounts for a batch.
+type BatchMatcher struct{}
 
 func (test BatchTest) Key() string {
 	c := test.TestCase
@@ -34,29 +38,22 @@ func (test BatchTest) Key() string {
 	return test.Location
 }
 
-func (p PoolSupport) MatchesFile(d TestCase, file string) bool {
+func (BatchMatcher) MatchesFile(d TestCase, file string) bool {
 	target := d.Path
 	if d.Format == FormatSelector {
 		target = d.Value
-	} else if d.Format == FormatExample && p.ExampleFile != nil {
-		target = p.ExampleFile(d)
 	}
 	return strings.TrimPrefix(target, "./") == file
 }
 
-func (p PoolSupport) Matches(d TestCase, test BatchTest, retry bool) bool {
-	if p.MatchTest != nil {
-		return p.MatchTest(d, test, retry)
-	}
-	return MatchesTest(d, test)
-}
-
-// MatchesTest compares a dispatched selector with a native report entry.
-func MatchesTest(d TestCase, test BatchTest) bool {
+func (BatchMatcher) MatchTest(d TestCase, test BatchTest, retry bool) Match {
 	c := test.TestCase
 	if d.Format == FormatExample && (d.Scope != "" || d.Name != "") {
 		// Runners without IDs can repeat a name across files.
-		return d.Scope == c.Scope && d.Name == c.Name && (c.Identifier != "" || d.Path == "" || d.Path == c.Path)
+		if d.Scope == c.Scope && d.Name == c.Name && (c.Identifier != "" || d.Path == "" || d.Path == c.Path) {
+			return DirectMatch
+		}
+		return NoMatch
 	}
 	target := d.Path
 	if d.Format == FormatExample && d.Identifier != "" {
@@ -65,5 +62,8 @@ func MatchesTest(d TestCase, test BatchTest) bool {
 		target = d.Value
 	}
 	target = strings.TrimPrefix(target, "./")
-	return target != "" && ((d.Format != FormatExample && target == test.Selector) || target == c.Identifier || target == c.Path || target == test.Location)
+	if target != "" && ((d.Format != FormatExample && target == test.Selector) || target == c.Identifier || target == c.Path || target == test.Location) {
+		return DirectMatch
+	}
+	return NoMatch
 }

@@ -16,7 +16,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-type handler struct{}
+type handler struct{ runnerplugin.BatchMatcher }
 
 // New returns the pytest handler.
 func New() runnerplugin.Handler { return handler{} }
@@ -30,12 +30,15 @@ var (
 func (handler) PoolSupport() runnerplugin.PoolSupport {
 	return runnerplugin.PoolSupport{
 		Command: true, Persistent: true, ReportFormats: []string{"pytest-json", "pytest-junit"},
-		FailureExitCode: 1, CommandError: poolCommandError,
-		ExampleFile: func(d runnerplugin.TestCase) string {
-			file, _, _ := strings.Cut(d.Path, "::")
-			return file
-		},
+		CommandError: poolCommandError,
 	}
+}
+
+func (h handler) MatchesFile(d runnerplugin.TestCase, file string) bool {
+	if d.Format == runnerplugin.FormatExample {
+		d.Path, _, _ = strings.Cut(d.Path, "::")
+	}
+	return h.BatchMatcher.MatchesFile(d, file)
 }
 
 func poolCommandError(command string, persistent bool) string {
@@ -141,7 +144,8 @@ func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.Co
 		},
 		// pytest's ResultFormat is for uploads, and is empty when
 		// buildkite-test-collector uploads its JSON report itself.
-		BatchReportFormat: "pytest-json",
+		BatchReportFormat:    "pytest-json",
+		BatchFailureExitCode: 1,
 	}
 	if useJUnit {
 		response.ResultFormat = "junit"

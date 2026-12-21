@@ -18,7 +18,7 @@ import (
 	"github.com/kballard/go-shellquote"
 )
 
-type handler struct{}
+type handler struct{ runnerplugin.BatchMatcher }
 
 // New returns the Vitest handler.
 func New() runnerplugin.Handler { return handler{} }
@@ -29,7 +29,7 @@ func (handler) PoolSupport() runnerplugin.PoolSupport {
 	const splitError = "split by example is not supported for Vitest pools"
 	return runnerplugin.PoolSupport{
 		Command: true, RequiresResultPath: true, ReportFormats: []string{"vitest-json"},
-		PlanSplitError: splitError, CommandSplitError: splitError, RequireFileResults: true,
+		PlanSplitError: splitError, CommandSplitError: splitError,
 	}
 }
 
@@ -225,6 +225,7 @@ func (handler) ParseBatchReport(request runnerplugin.ParseBatchReportRequest) (r
 	if err != nil {
 		return parsed, err
 	}
+	parsed.RequireFileResults = true
 	var report struct {
 		TestResults []struct {
 			FileName string `json:"name"`

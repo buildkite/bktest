@@ -17,7 +17,7 @@ import (
 	"github.com/kballard/go-shellquote"
 )
 
-type handler struct{}
+type handler struct{ runnerplugin.BatchMatcher }
 
 // New returns the Playwright handler.
 func New() runnerplugin.Handler { return handler{} }
@@ -33,10 +33,15 @@ func (handler) PoolSupport() runnerplugin.PoolSupport {
 		Command: true, RequiresResultPath: true, ReportFormats: []string{"playwright-json"},
 		// A file:line retry runs every project, so only files can be leased.
 		PlanSplitError: "split by example is not supported for Playwright pools",
-		RelatedRetry: func(d runnerplugin.TestCase, test runnerplugin.BatchTest) bool {
-			return d.Path == test.TestCase.Path
-		},
 	}
+}
+
+func (h handler) MatchTest(d runnerplugin.TestCase, test runnerplugin.BatchTest, retry bool) runnerplugin.Match {
+	match := h.BatchMatcher.MatchTest(d, test, retry)
+	if match == runnerplugin.NoMatch && retry && d.Path == test.TestCase.Path {
+		return runnerplugin.RelatedMatch
+	}
+	return match
 }
 
 func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.ConfigureResponse, error) {

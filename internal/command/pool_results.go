@@ -7,6 +7,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
+	"github.com/buildkite/bktest/v3/internal/runnerplugin"
 )
 
 // poolResults is lease-local: runner batches never contain Scheduler IDs.
@@ -55,7 +56,7 @@ func (r *poolResults) absorb(tests []plan.TestCase, owners []int, retry bool, re
 		bad()
 		return nil, nil
 	}
-	report, support, err := runner.ParsePoolReport(result.ReportFormat, result.Report)
+	report, handler, err := runner.ParsePoolReport(result.ReportFormat, result.Report)
 	if err != nil {
 		bad()
 		return nil, nil
@@ -70,7 +71,7 @@ func (r *poolResults) absorb(tests []plan.TestCase, owners []int, retry bool, re
 	for _, file := range report.ErroredFiles {
 		matched := false
 		for i, dispatched := range tests {
-			if support.MatchesFile(dispatched, file) {
+			if handler.MatchesFile(dispatched, file) {
 				r.reportErrors[owners[i]] = true
 				erroredFile[i] = true
 				matched = true
@@ -96,6 +97,7 @@ func (r *poolResults) absorb(tests []plan.TestCase, owners []int, retry bool, re
 	}
 	seen := make([]bool, len(tests))
 	keys := map[string]bool{}
+results:
 	for _, test := range report.Tests {
 		key := test.Key()
 		if key == "" || keys[key] {
@@ -103,58 +105,46 @@ func (r *poolResults) absorb(tests []plan.TestCase, owners []int, retry bool, re
 			continue
 		}
 		keys[key] = true
-		match := -1
+		match, related := -1, -1
 		for i, dispatched := range tests {
-			if !support.Matches(dispatched, test, retry) {
-				continue
+			switch handler.MatchTest(dispatched, test, retry) {
+			case runnerplugin.DirectMatch:
+				if match != -1 {
+					bad()
+					continue results
+				}
+				match = i
+			case runnerplugin.RelatedMatch:
+				if related == -1 {
+					related = owners[i]
+				}
 			}
-			if match != -1 {
-				match = -2
-				break
-			}
-			match = i
 		}
-		if match == -1 && report.UnselectedTests {
-			// A related test counts toward the owner but can't satisfy a retry.
-			owner := -1
-			if retry && support.RelatedRetry != nil {
-				for i, dispatched := range tests {
-					if support.RelatedRetry(dispatched, test) {
-						owner = owners[i]
-						break
-					}
-				}
+		switch {
+		case match >= 0:
+			// A skipped retry can't clear the original failure.
+			if !retry || test.Status != runner.TestStatusSkipped {
+				seen[match] = true
+				r.reported[owners[match]][key] = test
 			}
-			switch {
-			case owner >= 0:
-				if test.Status != runner.TestStatusSkipped {
-					r.reported[owner][key] = test
-				}
-			case test.Status == runner.TestStatusFailed:
-				// A failed prerequisite can cause all its dependents to skip.
+		case related >= 0:
+			if test.Status != runner.TestStatusSkipped {
+				r.reported[related][key] = test
+			}
+		case report.UnselectedTests:
+			// A failed prerequisite can cause all its dependents to skip.
+			if test.Status == runner.TestStatusFailed {
 				for _, i := range owners {
 					r.reportErrors[i] = true
 				}
 			}
-			continue
-		}
-		// Name filters can include other tests. Only dispatched retries count.
-		if match == -1 && retry {
-			continue
-		}
-		if match < 0 {
+		case !retry:
+			// Only retry filters may include unrelated tests.
 			bad()
-			continue
 		}
-		// A skipped retry can't clear the original failure.
-		if retry && test.Status == runner.TestStatusSkipped {
-			continue
-		}
-		seen[match] = true
-		r.reported[owners[match]][key] = test
 	}
 	for i, test := range tests {
-		if !seen[i] && (test.Format == plan.TestCaseFormatExample || support.RequireFileResults) {
+		if !seen[i] && (test.Format == plan.TestCaseFormatExample || report.RequireFileResults) {
 			r.broken[owners[i]] = true
 		}
 	}

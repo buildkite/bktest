@@ -78,6 +78,9 @@ type ConfigureResponse struct {
 	// BatchReportFormat is the format ParseBatchReport reads the report at
 	// the result path with, when it differs from ResultFormat.
 	BatchReportFormat string
+	// BatchFailureExitCode, when set, is the only nonzero command exit
+	// that failed tests in a batch report can explain.
+	BatchFailureExitCode int
 	// RetryNames keeps framework-specific names across attempts without
 	// changing the test identity used by the plan or collector.
 	RetryNames map[string][]string
@@ -193,6 +196,8 @@ type ParseBatchReportResponse struct {
 	// UnselectedTests is set when the report can include tests the command
 	// wasn't asked to run, such as Playwright's setup projects.
 	UnselectedTests bool
+	// RequireFileResults means a missing file is not evidence of an empty suite.
+	RequireFileResults bool
 }
 
 // Handler implements the two required operations. The host creates a fresh
@@ -227,6 +232,8 @@ type AttemptInterpreter interface {
 type PoolRunner interface {
 	PoolSupport() PoolSupport
 	ParseBatchReport(ParseBatchReportRequest) (ParseBatchReportResponse, error)
+	MatchTest(dispatched TestCase, reported BatchTest, retry bool) Match
+	MatchesFile(dispatched TestCase, file string) bool
 }
 
 // RetryNameRecorder saves names from pool reports for PrepareAttempt.

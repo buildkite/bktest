@@ -20,7 +20,6 @@ import (
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/runnerexec"
-	"github.com/buildkite/bktest/v3/internal/runners"
 )
 
 func poolReport(examples string, count, loadErrors int) runnerexec.Result {
@@ -68,7 +67,8 @@ func TestPoolResultsSharedExampleBelongsToOwningSpec(t *testing.T) {
 	if got := r.final(); !reflect.DeepEqual(got, []api.AttemptResult{{AttemptID: "shared", Result: "passed"}, {AttemptID: "spell", Result: "passed"}}) {
 		t.Fatalf("shared example marked both attempts errored: %v", got)
 	}
-	if runners.PoolSupport("rspec").Matches(plan.TestCase{Format: "file", Path: "spec/specs_with_shared_examples_spec.rb"}, runner.ReportedTest{Selector: "spec/specs_with_shared_examples_spec.rb.old"}, false) {
+	r.absorb(tests[:1], []int{0}, false, poolReport(`[{"id":"spec/specs_with_shared_examples_spec.rb.old[1:1]","file_path":"spec/specs_with_shared_examples_spec.rb.old","status":"passed"}]`, 1, 0))
+	if r.final()[0].Result != "errored" {
 		t.Fatal("matched an unrelated file prefix")
 	}
 }
@@ -397,6 +397,7 @@ func TestPoolResultsPlaywrightRetryRunsEveryProject(t *testing.T) {
 		{"failing project passes, another fails", report("a.spec.js alpha unexpected", "a.spec.js beta expected"), nil, "failed"},
 		{"another project fails but is muted", report("a.spec.js alpha unexpected", "a.spec.js beta expected"), []plan.TestCase{{Scope: " alpha  t", Name: "t"}}, "passed"},
 		{"every project passes", report("a.spec.js alpha expected", "a.spec.js beta expected"), nil, "passed"},
+		{"another project cannot satisfy the retry", report("a.spec.js alpha expected"), nil, "errored"},
 		{"setup fails", report("auth.setup.js setup unexpected", "a.spec.js alpha expected", "a.spec.js beta expected"), nil, "errored"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
