@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
+	"unicode/utf8"
 
 	"drjosh.dev/zzglob"
 )
@@ -23,7 +25,7 @@ func FingerprintDependencies(root string, keys []string) map[string]string {
 	return s.values(keys)
 }
 
-func (s snapshot) values(keys []string) map[string]string {
+func (s *snapshot) values(keys []string) map[string]string {
 	values := make(map[string]string, len(keys))
 	if s.repo == nil {
 		return values
@@ -38,22 +40,24 @@ func (s snapshot) values(keys []string) map[string]string {
 
 // Cache each key, including failed lookups, across receipts in one build.
 type snapshot struct {
-	repo  *os.Root
-	cache map[string]string
+	repo      *os.Root
+	cache     map[string]string
+	globFS    *globFilesystem
+	globPaths func() ([]string, error)
 }
 
-func newSnapshot(root string) snapshot {
+func newSnapshot(root string) *snapshot {
 	repo, _ := os.OpenRoot(root) // An unavailable checkout yields no answers.
-	return snapshot{repo, make(map[string]string)}
+	return &snapshot{repo: repo, cache: make(map[string]string)}
 }
 
-func (s snapshot) close() {
+func (s *snapshot) close() {
 	if s.repo != nil {
 		_ = s.repo.Close()
 	}
 }
 
-func (s snapshot) lookup(key string) string {
+func (s *snapshot) lookup(key string) string {
 	if value, ok := s.cache[key]; ok {
 		return value
 	}
@@ -62,7 +66,7 @@ func (s snapshot) lookup(key string) string {
 	return value
 }
 
-func (s snapshot) fingerprint(key string) string {
+func (s *snapshot) fingerprint(key string) string {
 	if key == "runtime:node" {
 		version, err := exec.Command("node", "-p", "process.versions.node").Output()
 		if err != nil {
@@ -130,15 +134,74 @@ func gitBlobID(input io.Reader, size int64) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+// Keep pattern-specific walk roots and errors without rereading directories.
+type globFilesystem struct {
+	fs.FS
+	dirs map[string]globDirectory
+}
+
+type globDirectory struct {
+	entries []fs.DirEntry
+	err     error
+}
+
+func (g *globFilesystem) Stat(name string) (fs.FileInfo, error) {
+	return fs.Stat(g.FS, name)
+}
+
+func (g *globFilesystem) ReadDir(name string) ([]fs.DirEntry, error) {
+	dir, ok := g.dirs[name]
+	if !ok {
+		dir.entries, dir.err = fs.ReadDir(g.FS, name)
+		g.dirs[name] = dir
+	}
+	return dir.entries, dir.err
+}
+
 // Return the matches too so global config files can be hashed without a second walk.
-func (s snapshot) glob(pattern string) (string, []string) {
+func (s *snapshot) glob(pattern string) (string, []string) {
 	// The recorder uses forward slashes and backslash escapes on every OS.
 	p, err := zzglob.Parse(pattern, zzglob.ExpandTilde(false), zzglob.WithSwapSlashes(false), zzglob.AllowEscaping(true))
 	if err != nil {
 		return "", nil
 	}
+	if s.globFS == nil {
+		s.globFS = &globFilesystem{s.repo.FS(), make(map[string]globDirectory)}
+		s.globPaths = sync.OnceValues(func() ([]string, error) { return s.walkGlob(zzglob.MustParse("**")) })
+	}
 	var matches []string
-	err = p.Glob(func(path string, entry fs.DirEntry, err error) error {
+	if rest, recursive := strings.CutPrefix(pattern, "**/"); recursive {
+		// A leading **/ visits every directory and symlink regardless of the suffix.
+		var paths []string
+		paths, err = s.globPaths()
+		// Skip paths without the initial ASCII literal before running the matcher.
+		literal := rest
+		if i := strings.IndexFunc(rest, func(r rune) bool { return r >= utf8.RuneSelf || strings.ContainsRune(`*?[]{}\,`, r) }); i >= 0 {
+			literal = rest[:i]
+		}
+		for _, path := range paths {
+			if strings.Contains(path, literal) && p.Match(path) {
+				matches = append(matches, path)
+			}
+		}
+	} else {
+		matches, err = s.walkGlob(p)
+	}
+	if err != nil {
+		return "", nil
+	}
+	slices.Sort(matches)
+	var listing bytes.Buffer
+	for _, path := range matches {
+		listing.WriteString(path)
+		listing.WriteByte('\n')
+	}
+	return gitBlobID(&listing, int64(listing.Len())), matches
+}
+
+func (s *snapshot) walkGlob(p *zzglob.Pattern) ([]string, error) {
+	var matches []string
+	err := p.Glob(func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			// A missing search root has no matches.
 			return nil
@@ -164,15 +227,9 @@ func (s snapshot) glob(pattern string) (string, []string) {
 			matches = append(matches, path)
 		}
 		return nil
-	}, zzglob.WithFilesystem(s.repo.FS()), zzglob.TranslateSlashes(false), zzglob.WalkIntermediateDirs(true))
+	}, zzglob.WithFilesystem(s.globFS), zzglob.TranslateSlashes(false), zzglob.WalkIntermediateDirs(true))
 	if err != nil {
-		return "", nil
+		return nil, err
 	}
-	slices.Sort(matches)
-	var listing bytes.Buffer
-	for _, path := range matches {
-		listing.WriteString(path)
-		listing.WriteByte('\n')
-	}
-	return gitBlobID(&listing, int64(listing.Len())), matches
+	return matches, nil
 }
