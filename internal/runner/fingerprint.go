@@ -167,21 +167,43 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 	}
 	if s.globFS == nil {
 		s.globFS = &globFilesystem{s.repo.FS(), make(map[string]globDirectory)}
-		s.globPaths = sync.OnceValues(func() ([]string, error) { return s.walkGlob(zzglob.MustParse("**")) })
+		s.globPaths = sync.OnceValues(func() ([]string, error) {
+			paths, err := s.walkGlob(zzglob.MustParse("**"))
+			slices.Sort(paths)
+			return paths, err
+		})
+	}
+	const globSpecial = `*?[]{}\,`
+	folder, rest, recursive := strings.Cut(pattern, "/**/")
+	if suffix, ok := strings.CutPrefix(pattern, "**/"); ok {
+		folder, rest, recursive = "", suffix, true
 	}
 	var matches []string
-	if rest, recursive := strings.CutPrefix(pattern, "**/"); recursive {
-		// A leading **/ visits every directory and symlink regardless of the suffix.
+	if recursive && !strings.ContainsAny(folder, globSpecial) {
 		var paths []string
 		paths, err = s.globPaths()
-		// Skip paths without the initial ASCII literal before running the matcher.
-		literal := rest
-		if i := strings.IndexFunc(rest, func(r rune) bool { return r >= utf8.RuneSelf || strings.ContainsRune(`*?[]{}\,`, r) }); i >= 0 {
-			literal = rest[:i]
+		prefix := ""
+		if folder != "" {
+			prefix = folder + "/"
+			start, _ := slices.BinarySearch(paths, prefix)
+			paths = paths[start:]
 		}
-		for _, path := range paths {
-			if strings.Contains(path, literal) && p.Match(path) {
-				matches = append(matches, path)
+		if prefix != "" && (err != nil || len(paths) == 0 || !strings.HasPrefix(paths[0], prefix)) {
+			// A scoped walk ignores unrelated errors and can resolve differently spelled roots.
+			matches, err = s.walkGlob(p)
+		} else {
+			// Skip paths without the initial ASCII literal before running the matcher.
+			literal := rest
+			if i := strings.IndexFunc(rest, func(r rune) bool { return r >= utf8.RuneSelf || strings.ContainsRune(globSpecial, r) }); i >= 0 {
+				literal = rest[:i]
+			}
+			for _, path := range paths {
+				if !strings.HasPrefix(path, prefix) {
+					break
+				}
+				if strings.Contains(path[len(prefix):], literal) && p.Match(path) {
+					matches = append(matches, path)
+				}
 			}
 		}
 	} else {
