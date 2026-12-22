@@ -1,7 +1,7 @@
 # Changelog
 ## Unreleased
 - Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs. Requires Test Engine support.
-- Speed up Jest dependency fingerprinting on large checkouts, reducing the wait before uploads.
+- Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.

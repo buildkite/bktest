@@ -52,6 +52,38 @@ func TestFingerprintDependencies(t *testing.T) {
 	assert.Equal(t, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f", renamed["file:src/new.js"])
 }
 
+func TestFingerprintRecursiveMockGlobs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		key   string
+		files []string
+		want  string
+	}{
+		{
+			name:  "checkout",
+			key:   "glob:**/__mocks__/pkg{.*,/index.*}",
+			files: []string{"a/__mocks__/pkg.js", "b/__mocks__/pkg/index.js", "b/__mocks__/pkg-extra.js"},
+			want:  "6021722eea734f521a928535f975c7d8c0c49959",
+		},
+		{
+			name:  "subfolder",
+			key:   "glob:web/**/__mocks__/pkg{.*,/index.*}",
+			files: []string{"web/__mocks__/pkg.js", "web/b/__mocks__/pkg/index.js", "web-other/__mocks__/pkg.js"},
+			want:  "ef85f71f1b106d2801795443b651d544d82d8551",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range tc.files {
+				file := filepath.Join(root, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0755))
+				require.NoError(t, os.WriteFile(file, nil, 0644))
+			}
+			assert.Equal(t, tc.want, FingerprintDependencies(root, []string{tc.key})[tc.key])
+		})
+	}
+}
+
 func TestFingerprintUnavailableInputs(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)

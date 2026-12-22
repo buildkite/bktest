@@ -232,8 +232,16 @@ def record(name):
 	files := map[string]string{"pytest.ini": "[pytest]\n", "tests/record.py": record}
 	for _, name := range names {
 		body := fmt.Sprintf("from record import record\ndef test_it():\n    record(%q)\n", name)
-		if name == "crash" {
+		switch name {
+		case "crash":
 			body += "    os._exit(9)\nimport os\n"
+		case "flaky":
+			body += `    from pathlib import Path
+    marker = Path('first-run')
+    if not marker.exists():
+        marker.touch()
+        assert False
+`
 		}
 		files["tests/test_"+name+".py"] = body
 	}
@@ -296,7 +304,11 @@ def record(name):
 	cfg.PoolID, cfg.OrganizationSlug, cfg.SuiteSlug, cfg.TestRunner = "existing", "org", "suite", "pytest"
 	cfg.ServerBaseURL, cfg.AccessToken, cfg.OIDC = server.URL, "header.payload.signature", false
 	cfg.RunnerCount = 2
-	err := PoolExec(context.Background(), &cfg, "", []string{"python", "-m", "buildkite_test_collector.pytest_runner", "-p", "no:cacheprovider"}, 0,
+	cfg.TestCommand, cfg.RetryCommand = "unused-test", "unused-retry"
+	if err := cfg.ValidateForPoolExec(); err != nil {
+		t.Fatal(err)
+	}
+	err := PoolExec(context.Background(), &cfg, "", []string{"python", "-m", "buildkite_test_collector.pytest_runner", "-p", "no:cacheprovider"}, 1,
 		runnerexec.Options{StartupTimeout: 30 * time.Second, ShutdownTimeout: 10 * time.Second})
 
 	log, readErr := os.ReadFile(filepath.Join(dir, "workers.log"))
@@ -311,6 +323,19 @@ def record(name):
 	mu.Lock()
 	defer mu.Unlock()
 	return leased, completed, ran, err
+}
+
+func TestPytestPoolRetriesInWorker(t *testing.T) {
+	leased, completed, ran, err := pytestPool(t, []string{"flaky"}, "")
+	want := []api.AttemptResult{{AttemptID: "flaky", Result: "passed"}}
+	if err != nil || leased != 1 || !slices.Equal(completed["flaky"], want) || len(ran) != 1 {
+		t.Fatalf("leased=%d completed=%v workers=%v err=%v", leased, completed, ran, err)
+	}
+	for _, tests := range ran {
+		if !slices.Equal(tests, []string{"flaky", "flaky"}) {
+			t.Fatalf("expected the same worker to retry the failed test, got %v", ran)
+		}
+	}
 }
 
 // Each runner leases on its own, so when one crashes, the job's other runners
