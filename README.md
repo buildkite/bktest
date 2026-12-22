@@ -807,14 +807,12 @@ The sample is fixed per plan identifier, so every node in a step runs the same
 sample. If no tests are sampled, bktec runs nothing and the job passes.
 
 The experimental `result_history` strategy asks Test Engine to skip tests that
-previously passed with the same inputs. To opt in, pass `--selection-strategy result_history`
-to `bktest run` or `bktest plan`. Recording dependencies alone doesn't enable selection.
-
-By default (`--selection-param skip=any_pass`), a complete matching pass is
-enough to skip a test. To run it if it also has a matching final failure, use:
+previously passed with the same inputs. Recording dependencies alone doesn't
+enable selection. To opt in, use `--selection-strategy result_history` with
+`bktest run` or `bktest plan`:
 
 ```sh
-bktest run --selection-strategy result_history --selection-param skip=pass_only
+bktest run --selection-strategy result_history
 ```
 
 If `bktest` can't get usable dependency fingerprints, it requests the full suite.
