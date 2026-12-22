@@ -114,13 +114,6 @@ type Settings struct {
 	TargetTime     *float64 `json:"target_time,omitempty"` // seconds
 }
 
-type SelectionReason struct {
-	Selector         string   `json:"selector"`
-	Reason           string   `json:"reason"`
-	ChangedKeys      []string `json:"changed_keys,omitempty"`
-	IncompleteReason string   `json:"incomplete_reason,omitempty"`
-}
-
 // TestPlan represents the entire test plan.
 type TestPlan struct {
 	Identifier   string           `json:"identifier"`
@@ -131,7 +124,6 @@ type TestPlan struct {
 	MutedTests   []TestCase         `json:"muted_tests,omitempty"`
 	SkippedTests []TestCase         `json:"skipped_tests,omitempty"`
 	Selection    *SelectionMetadata `json:"selection,omitempty"`
-	Reasons      []SelectionReason  `json:"reasons,omitempty"`
 	Settings     *Settings          `json:"settings,omitempty"`
 	Sizing       *SizingMetadata    `json:"sizing,omitempty"`
 	// TimingMetadata describes the historical timing data the server used to

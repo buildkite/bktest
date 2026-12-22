@@ -85,9 +85,9 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 func TestResultHistorySelection(t *testing.T) {
 	const keys = `{"keys":["file:empty.js","file:missing.js","unknown:key"]}`
 	const full = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/a"},{"path":"app/b"},{"path":"app/c"}]}}}`
-	const selected = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/b"},{"path":"app/c"}]}},
-		"selection":{"strategy":"result_history","applied":true,"selected_count":2,"candidate_count":3},
-		"reasons":[{"selector":"b","reason":"dependency_changed","changed_keys":["file:empty.js"]},{"selector":"c","reason":"future_reason"}]}`
+	const selected = `{"parallelism":1,"tasks":{"0":{"tests":[{"format":"selector","value":"b"},{"format":"selector","value":"c"}]}},
+		"selection":{"strategy":"result_history","applied":true,"selected_count":2,"candidate_count":3,
+			"reason_counts":{"dependency_changed":1,"future_reason":1}}}`
 	const zero = `{"parallelism":0,"tasks":{},"selection":{"strategy":"result_history","applied":true,"selected_count":0}}`
 	for _, tc := range []struct {
 		name, lookup, response, wantRun string
@@ -201,7 +201,6 @@ func TestResultHistorySelection(t *testing.T) {
 					cfg.SelectionParams = map[string]string{"skip": tc.name}
 				}
 			}
-			stderr := captureStderr(t)
 			if tc.name == "plan then cached run" {
 				cfg.PlanOut = "plan.json"
 				require.NoError(t, Plan(t.Context(), cfg, "files", PlanOutputPlanOut, ""))
@@ -211,7 +210,6 @@ func TestResultHistorySelection(t *testing.T) {
 				cfg.PlanOut = ""
 			}
 			require.NoError(t, Run(t.Context(), cfg, "files"))
-			log := stderr()
 			if tc.lookup == "" {
 				assert.Zero(t, lookups)
 			} else {
@@ -222,10 +220,6 @@ func TestResultHistorySelection(t *testing.T) {
 				assert.Equal(t, 2, posts)
 			} else {
 				assert.Equal(t, 1, posts)
-			}
-			if tc.response == selected {
-				assert.Contains(t, log, "b: dependency_changed (file:empty.js)")
-				assert.Contains(t, log, "c: future_reason")
 			}
 			if tc.wantRun == "" {
 				assert.NoFileExists(t, "ran")
