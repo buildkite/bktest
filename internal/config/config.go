@@ -75,7 +75,7 @@ type Config struct {
 	PoolLeaseMaxAttempts int    `json:"-"`
 	PoolLeaseTTLSeconds  int    `json:"-"`
 	PoolRetryCount       int    `json:"-"`
-	// RunnerCount is how many persistent runners pool run starts in this job.
+	// RunnerCount is how many persistent runners scheduler run starts in this job.
 	RunnerCount int `json:"-"`
 	// PoolLeaseCost is --pool-lease-cost as given, <dimension>=<budget>.
 	// PoolLeaseDurationMS is its deprecated duration_p50_ms alias. Validation
@@ -87,7 +87,7 @@ type Config struct {
 	Output string `json:"-"`
 	// Parallelism is the number of parallel tasks to run.
 	Parallelism int `json:"-"`
-	// PersistentRunner is set by pool exec, where a persistent runner such as
+	// PersistentRunner is set by scheduler exec, where a persistent runner such as
 	// buildkite-pytest runs the tests instead of the test commands.
 	PersistentRunner bool `json:"-"`
 	// PlanOut is the full test plan output path for run and plan. Only plan

@@ -27,11 +27,11 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// PoolExec leases from the pool bktec pool plan created, running one
+// PoolExec leases from the pool bktec scheduler plan created, running one
 // persistent process. Native bktec uploads are never invoked here.
 func PoolExec(ctx context.Context, cfg *config.Config, files string, argv []string, retries int, opts runnerexec.Options) error {
 	if len(argv) == 0 {
-		return errors.New("pool exec requires a runner executable")
+		return errors.New("scheduler exec requires a runner executable")
 	}
 	processes, err := multiProcessRunner(cfg)
 	if err != nil {
@@ -40,7 +40,7 @@ func PoolExec(ctx context.Context, cfg *config.Config, files string, argv []stri
 	return poolWork(ctx, cfg, files, retries, func(ctx context.Context, source *poolSource) error {
 		// #nosec G204 G702 -- the runner executable and arguments are explicitly supplied by the CLI user after --.
 		cmd := exec.Command(argv[0], argv[1:]...)
-		// Leave Stdin nil, like pool consume: exec.Cmd then gives the runner
+		// Leave Stdin nil, like scheduler consume: exec.Cmd then gives the runner
 		// /dev/null. Setpgid puts the runner in a background process group, and
 		// a terminal stdin can stop it with SIGTTOU before it handshakes, for
 		// example when Python's readline setup changes the terminal settings.
@@ -259,12 +259,12 @@ func (r *runnerScheduler) unshare(leaseID string) {
 
 // errPoolPlanFellBack is why a worker given cfg.PoolFallback runs a local
 // split.
-var errPoolPlanFellBack = errors.New("bktec pool plan fell back to a local split")
+var errPoolPlanFellBack = errors.New("bktec scheduler plan fell back to a local split")
 
 // poolRunner runs the batches a pool source offers until the source finishes.
 type poolRunner func(context.Context, *poolSource) error
 
-// poolWork fetches the pool bktec pool plan created, then runs this worker's
+// poolWork fetches the pool bktec scheduler plan created, then runs this worker's
 // leases with run. Workers never create pools, so that a build plans its pool
 // once instead of once per worker.
 func poolWork(ctx context.Context, cfg *config.Config, files string, retries int, run poolRunner) error {
@@ -275,7 +275,7 @@ func poolWork(ctx context.Context, cfg *config.Config, files string, retries int
 		return errors.New("test pools require a supplied Scheduler OIDC token or agent OIDC authentication")
 	}
 	if cfg.PoolFallback {
-		printWarn("Pool Plan Fallback", "bktec pool plan did not create a test pool")
+		printWarn("Pool Plan Fallback", "bktec scheduler plan did not create a test pool")
 		return runStaticSplit(ctx, cfg, errPoolPlanFellBack, files, retries, run)
 	}
 	printPlanningBanner(os.Stderr)

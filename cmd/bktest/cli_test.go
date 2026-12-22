@@ -187,7 +187,7 @@ func TestSelectionFlagsVisibility(t *testing.T) {
 	}
 	commands := map[string]func() []cli.Flag{
 		"run": runCommandFlags, "plan": planCommandFlags,
-		"pool plan": poolPlanCommandFlags,
+		"scheduler plan": poolPlanCommandFlags,
 	}
 	for command, flags := range commands {
 		byName := map[string]cli.Flag{}
@@ -345,7 +345,7 @@ func TestPlanCommandIncludesPlanOutOutputFlag(t *testing.T) {
 func TestCollectGitMetadataResolution(t *testing.T) {
 	commands := map[string]func() []cli.Flag{
 		"run": runCommandFlags, "plan": planCommandFlags,
-		"pool plan": poolPlanCommandFlags,
+		"scheduler plan": poolPlanCommandFlags,
 	}
 	for _, tc := range []struct {
 		name, env string
@@ -452,10 +452,10 @@ func TestSelectionSelectorsEnvVar(t *testing.T) {
 
 // TestCollectGitMetadataOptOutRequestBody checks the wire request when a
 // strategy is set but collection is opted out: only --metadata is sent, for
-// run, plan followed by a cached run, and pool plan.
+// run, plan followed by a cached run, and scheduler plan.
 func TestCollectGitMetadataOptOutRequestBody(t *testing.T) {
 	for _, optOut := range []string{"flag", "env"} {
-		for _, flow := range []string{"run", "plan then cached run", "pool plan"} {
+		for _, flow := range []string{"run", "plan then cached run", "scheduler plan"} {
 			t.Run(optOut+"/"+flow, func(t *testing.T) {
 				t.Setenv("BUILDKITE_TEST_ENGINE_SELECTION_STRATEGY", "manual")
 				t.Setenv("BUILDKITE_TEST_ENGINE_COLLECT_GIT_METADATA", "")
@@ -537,7 +537,7 @@ func TestCollectGitMetadataOptOutRequestBody(t *testing.T) {
 					}, runArgs...)
 					require.NotEmpty(t, cached)
 					invoke("run", runCommandFlags(), runTests, runArgs...)
-				case "pool plan":
+				case "scheduler plan":
 					invoke("plan", poolPlanCommandFlags(), func(ctx context.Context) error {
 						return command.PoolPlan(ctx, &cfg, files, command.PlanOutputJSON, "")
 					}, "--test-runner", "rspec", "--build-id", "build-1", "--pipeline-slug", "pipeline", "--pool-key", "rspec")

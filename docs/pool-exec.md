@@ -1,3 +1,3 @@
-# `bktec pool exec`
+# `bktest scheduler exec`
 
-`bktec pool exec` is deprecated. Use [`bktec pool run`](./pool-run.md) with the persistent runner after `--` instead.
+`bktest scheduler exec` is deprecated. Use [`bktest scheduler run`](./pool-run.md) with the persistent runner after `--` instead.

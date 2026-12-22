@@ -42,7 +42,7 @@ func PoolSupport(name string) runnerplugin.PoolSupport {
 }
 
 // PoolRunnerNames builds CLI diagnostics from the capabilities used for
-// validation. List persistent-only runners first, as in pool plan.
+// validation. List persistent-only runners first, as in scheduler plan.
 func PoolRunnerNames(include func(runnerplugin.PoolSupport) bool) string {
 	var workers, commands []string
 	for name := range Builtin {

@@ -1,3 +1,3 @@
-# `bktec pool consume`
+# `bktest scheduler consume`
 
-`bktec pool consume` is deprecated. Use [`bktec pool run`](./pool-run.md) without a command after `--` instead.
+`bktest scheduler consume` is deprecated. Use [`bktest scheduler run`](./pool-run.md) without a command after `--` instead.

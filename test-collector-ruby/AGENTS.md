@@ -1,6 +1,6 @@
 # test-collector-ruby
 
-The `buildkite-test_collector` gem. `lib/buildkite/test_collector/` holds the framework hooks, tracing, and upload code, and `lib/minitest/` holds the Minitest plugin entry point. `exe/buildkite-rspec` and `lib/buildkite/rspec_runner.rb` are the persistent RSpec runner that `bktest pool run` drives, separate from the RSpec hooks.
+The `buildkite-test_collector` gem. `lib/buildkite/test_collector/` holds the framework hooks, tracing, and upload code, and `lib/minitest/` holds the Minitest plugin entry point. `exe/buildkite-rspec` and `lib/buildkite/rspec_runner.rb` are the persistent RSpec runner that `bktest scheduler run` drives, separate from the RSpec hooks.
 
 ## Build and test
 

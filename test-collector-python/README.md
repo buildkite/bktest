@@ -96,29 +96,25 @@ pytest --tag-filters "color:blue"
 
 **Note:** The `--tag-filters` option performs exact key:value matching. Only tests with the specified tag will be selected.
 
-## 🔁 Running batches with `bktec pool exec`
+## 🔁 Running batches with `bktest scheduler run`
 
 The package includes `buildkite-pytest`, a persistent runner for
-[`bktec pool exec`](https://github.com/buildkite/bktest). It
-starts pytest once and runs every batch bktec assigns in the same pytest
+[`bktest scheduler run`](../docs/pytest.md#run-tests-in-one-pytest-process-with-bktest-scheduler-run). It
+starts pytest once and runs every batch bktest assigns in the same pytest
 process. Each test file is imported and collected the first time a batch needs
 it, and session-scoped fixtures are set up once per job. Module- and
 class-scoped fixtures are torn down after each batch.
 
-pytest support in `bktec pool exec` requires bktec v3.4.0 or later (a
-pre-release at the time of writing); bktec v3.3.0 rejects it with
-`pool planning requires rspec`.
-
 ```sh
-BUILDKITE_TEST_ENGINE_TEST_RUNNER=pytest bktec pool exec -- buildkite-pytest [pytest options]
+BUILDKITE_TEST_ENGINE_TEST_RUNNER=pytest bktest scheduler run -- buildkite-pytest [pytest options]
 ```
 
-bktec chooses which tests run and retries failures, so `buildkite-pytest`
+bktest chooses which tests run and retries failures, so `buildkite-pytest`
 rejects test arguments and options that select, retry or stop tests, such as
 `-k`, `-m`, `-x`, `--maxfail`, `--lf`, `--sw`, `--reruns`
 (pytest-rerunfailures), `--json` and `--tag-filters`. It also rejects
 pytest-xdist's `-n`, `--dist` and `--tx`; to use several CPUs, run
-`bktest pool run --runner-count N`, which starts one `buildkite-pytest` per
+`bktest scheduler run --runner-count N`, which starts one `buildkite-pytest` per
 runner. Run it from
 pytest's rootdir. Each batch's test executions are uploaded to Test Engine
 using `BUILDKITE_ANALYTICS_TOKEN`.

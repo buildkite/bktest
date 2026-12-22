@@ -240,7 +240,7 @@ func commandWords(c runnerplugin.Config, testCases []runnerplugin.TestCase, retr
 }
 
 // ParseBatchReport handles the JSON report of one Playwright command
-// run by bktec pool consume. A test runs once in each project and is reported
+// run by bktec scheduler consume. A test runs once in each project and is reported
 // once per project, with the project in its scope like Buildkite Test
 // Collector, so muting stays per project while the attempt of the test's
 // leased file accounts for every project.

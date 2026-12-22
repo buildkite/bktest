@@ -808,7 +808,7 @@ sample. If no tests are sampled, bktec runs nothing and the job passes.
 
 #### Git metadata
 
-When a selection strategy is set, `plan`, `run` and `pool` also collect git
+When a selection strategy is set, `plan`, `run` and `scheduler` also collect git
 metadata from the current repository and send it with the plan request. This
 includes:
 

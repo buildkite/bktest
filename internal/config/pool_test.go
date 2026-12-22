@@ -70,9 +70,9 @@ func TestValidatePoolExecAndConsumeRunners(t *testing.T) {
 		testCommand, retryCommand                    string
 		missingPoolID, poolFallback                  bool
 	}{
-		{name: "exec requires a pool ID", command: "exec", runner: "rspec", missingPoolID: true, wantError: "BUILDKITE_TEST_ENGINE_POOL_ID must be set; create the pool with bktec pool plan"},
-		{name: "pool plan fallback needs no pool ID", command: "exec", runner: "rspec", missingPoolID: true, poolFallback: true},
-		{name: "consume requires a pool ID", command: "consume", runner: "jest", resultPath: "jest.json", missingPoolID: true, wantError: "BUILDKITE_TEST_ENGINE_POOL_ID must be set; create the pool with bktec pool plan"},
+		{name: "exec requires a pool ID", command: "exec", runner: "rspec", missingPoolID: true, wantError: "BUILDKITE_TEST_ENGINE_POOL_ID must be set; create the pool with bktec scheduler plan"},
+		{name: "scheduler plan fallback needs no pool ID", command: "exec", runner: "rspec", missingPoolID: true, poolFallback: true},
+		{name: "consume requires a pool ID", command: "consume", runner: "jest", resultPath: "jest.json", missingPoolID: true, wantError: "BUILDKITE_TEST_ENGINE_POOL_ID must be set; create the pool with bktec scheduler plan"},
 		{name: "exec runs rspec", command: "exec", runner: "rspec"},
 		{name: "exec runs pytest", command: "exec", runner: "pytest"},
 		{name: "exec rejects a pytest JUnit command", command: "exec", runner: "pytest", testCommand: "pytest {{testExamples}} --junit-xml={{resultPath}}", wantError: "BUILDKITE_TEST_ENGINE_TEST_CMD buildkite-pytest reports JSON; remove --junit-xml"},

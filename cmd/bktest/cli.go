@@ -777,12 +777,12 @@ var poolRetryCountFlag = &cli.IntFlag{
 }
 
 var poolIDFlag = &cli.StringFlag{
-	Name: "pool-id", Usage: "ID of the pool created by bktec pool plan (required by pool run; pool plan rejects it)",
+	Name: "pool-id", Usage: "ID of the pool created by bktest scheduler plan (required by scheduler run; scheduler plan rejects it)",
 	Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_POOL_ID"), Destination: &cfg.PoolID,
 }
 
 var poolFallbackFlag = &cli.BoolFlag{
-	Name: "pool-fallback", Usage: "Run this job's share of a local split instead of leasing; bktec pool plan sets it when Test Scheduler is unavailable",
+	Name: "pool-fallback", Usage: "Run this job's share of a local split instead of leasing; bktest scheduler plan sets it when Test Scheduler is unavailable",
 	Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_POOL_FALLBACK"), Destination: &cfg.PoolFallback,
 }
 
@@ -792,7 +792,7 @@ var schedulerBaseURLFlag = &cli.StringFlag{
 }
 
 var runnerCountFlag = &cli.IntFlag{
-	Name: "runner-count", Value: 1, Usage: "Start `N` persistent pytest runners in each pool run job, each running its own leases, such as one per CPU; pool plan sizes jobs for them",
+	Name: "runner-count", Value: 1, Usage: "Start `N` persistent pytest runners in each scheduler run job, each running its own leases, such as one per CPU; scheduler plan sizes jobs for them",
 	Sources: cli.EnvVars("BUILDKITE_TEST_ENGINE_RUNNER_COUNT"), Destination: &cfg.RunnerCount,
 }
 
@@ -824,7 +824,7 @@ var localRetryCountFlag = &cli.IntFlag{
 }
 
 // poolWorkerCommandFlags are shared by the commands that lease from a pool. They
-// omit the planning options, because only pool plan creates pools. Test
+// omit the planning options, because only scheduler plan creates pools. Test
 // discovery options remain for the local fallback split.
 func poolWorkerCommandFlags() []cli.Flag {
 	flags := []cli.Flag{filesFlag, accessTokenFlag, poolIDFlag, poolFallbackFlag,
@@ -867,19 +867,19 @@ func diagnosticCommandName(cmd *cli.Command) string {
 	return "bktec" + strings.TrimPrefix(cmd.FullName(), cmd.Root().Name)
 }
 
-// deprecatedPoolCommand warns that a pool subcommand was replaced by pool run.
+// deprecatedPoolCommand warns that a pool subcommand was replaced by scheduler run.
 func deprecatedPoolCommand(action cli.ActionFunc) cli.ActionFunc {
 	return func(ctx context.Context, cmd *cli.Command) error {
-		fmt.Fprintf(os.Stderr, "Warning: %s is deprecated; use bktec pool run instead\n", diagnosticCommandName(cmd))
+		fmt.Fprintf(os.Stderr, "Warning: %s is deprecated; use bktec scheduler run instead\n", diagnosticCommandName(cmd))
 		return action(ctx, cmd)
 	}
 }
 
-var poolCommand = &cli.Command{
-	Name:  "pool",
+var schedulerCommand = &cli.Command{
+	Name:  "scheduler",
 	Usage: "Run tests using Test Scheduler pools",
 	Commands: []*cli.Command{{
-		Name: "plan", Usage: "Create or reuse a pool for pool run workers, waiting for recommended parallelism when dynamic sizing is requested",
+		Name: "plan", Usage: "Create or reuse a pool for scheduler run workers, waiting for recommended parallelism when dynamic sizing is requested",
 		Action: reportStatus("Planning test pool", poolPlan), DisableSliceFlagSeparator: true,
 		Flags: poolPlanCommandFlags(),
 		MutuallyExclusiveFlags: []cli.MutuallyExclusiveFlags{{
@@ -894,14 +894,14 @@ var poolCommand = &cli.Command{
 		}},
 	}, {
 		Name:                      "run",
-		Usage:                     "Run tests from the pool that pool plan created (--pool-id), in one persistent runner given after --, or else with a new test command per lease",
+		Usage:                     "Run tests from the pool that scheduler plan created (--pool-id), in one persistent runner given after --, or else with a new test command per lease",
 		ArgsUsage:                 "[-- <persistent-runner> [arguments...]]",
 		Action:                    reportStatus("Planning tests", poolRun),
 		DisableSliceFlagSeparator: true,
 		Flags:                     poolRunCommandFlags(),
 	}, {
 		Name:                      "exec",
-		Usage:                     "Deprecated: use pool run -- <persistent-runner>",
+		Usage:                     "Deprecated: use scheduler run -- <persistent-runner>",
 		ArgsUsage:                 "-- <persistent-runner> [arguments...]",
 		Hidden:                    true,
 		Action:                    reportStatus("Planning tests", deprecatedPoolCommand(poolExec)),
@@ -909,7 +909,7 @@ var poolCommand = &cli.Command{
 		Flags:                     poolExecCommandFlags(),
 	}, {
 		Name:                      "consume",
-		Usage:                     "Deprecated: use pool run",
+		Usage:                     "Deprecated: use scheduler run",
 		Hidden:                    true,
 		Action:                    reportStatus("Planning tests", deprecatedPoolCommand(poolConsume)),
 		DisableSliceFlagSeparator: true,
@@ -927,7 +927,7 @@ var cliCommand = &cli.Command{
 	},
 	Flags: []cli.Flag{versionFlag, debugFlag},
 	Commands: []*cli.Command{
-		poolCommand,
+		schedulerCommand,
 		{
 			Name:                      "run",
 			Usage:                     "Run tests",

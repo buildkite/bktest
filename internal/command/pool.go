@@ -27,7 +27,7 @@ var poolPlanningTimeout = 130 * time.Second
 
 var errPoolPlanningTimeout = errors.New("test pool planning timed out")
 
-// ResolvePool is shared by pool plan and the pool workers. pool plan creates or
+// ResolvePool is shared by scheduler plan and the pool workers. scheduler plan creates or
 // reuses the pool for cfg.PoolKey; workers fetch the pool cfg.PoolID names. If
 // wait is set, it waits for planning to finish. Test discovery is not counted against poolPlanningTimeout.
 func ResolvePool(ctx context.Context, cfg *config.Config, testFileList string, client *api.Client, wait bool) (pool api.Pool, err error) {
@@ -138,7 +138,7 @@ func poolPlanRequest(ctx context.Context, cfg *config.Config, testFileList strin
 
 func PoolPlan(ctx context.Context, cfg *config.Config, testFileList string, output PlanOutput, template string) error {
 	if cfg.PoolID != "" {
-		return fmt.Errorf("pool plan requires a pool key, not a pool ID; pass the ID to pool run")
+		return fmt.Errorf("scheduler plan requires a pool key, not a pool ID; pass the ID to scheduler run")
 	}
 	if _, err := multiProcessRunner(cfg); err != nil {
 		return err
@@ -287,6 +287,6 @@ func writePoolPlan(env map[string]string, output PlanOutput, template string) er
 		}
 		return cmd.Run()
 	default:
-		return fmt.Errorf("unknown pool plan output format %v", output)
+		return fmt.Errorf("unknown scheduler plan output format %v", output)
 	}
 }

@@ -56,7 +56,7 @@ func poolCommandError(command string, persistent bool) string {
 			option, _, _ := strings.Cut(word, "=")
 			switch option {
 			case "-x", "--exitfirst", "--maxfail", "--sw", "--stepwise", "--sw-skip", "--stepwise-skip":
-				return "pool run doesn't support pytest options that stop at a failure, such as -x, --maxfail or --stepwise"
+				return "scheduler run doesn't support pytest options that stop at a failure, such as -x, --maxfail or --stepwise"
 			}
 		}
 	}
@@ -156,7 +156,7 @@ func (handler) Configure(request runnerplugin.ConfigureRequest) (runnerplugin.Co
 
 // collectorInstalled reports whether pytest runs with buildkite-test-collector.
 func collectorInstalled(c runnerplugin.Config) bool {
-	// buildkite-pytest, pool exec's persistent runner, is part of
+	// buildkite-pytest, scheduler exec's persistent runner, is part of
 	// buildkite-test-collector and reports its JSON, whether or not bktec's
 	// python can import it.
 	return c.PersistentRunner || checkPythonPackageInstalled("buildkite_test_collector") // python import only uses underscore
@@ -241,7 +241,7 @@ func pytestPathFromTestEngineResult(scope, name string) string {
 	return fmt.Sprintf("%s::%s", scope, name)
 }
 
-// ParseBatchReport parses the report of one pytest command run by bktec pool
+// ParseBatchReport parses the report of one pytest command run by bktest scheduler
 // consume.
 func (handler) ParseBatchReport(request runnerplugin.ParseBatchReportRequest) (runnerplugin.ParseBatchReportResponse, error) {
 	var parse func([]byte) (runnerplugin.ParseBatchReportResponse, error)
@@ -258,7 +258,7 @@ func (handler) ParseBatchReport(request runnerplugin.ParseBatchReportRequest) (r
 }
 
 // parsePytestJSONBatchReport handles the buildkite-test-collector JSON report
-// of one pytest command run by bktec pool consume.
+// of one pytest command run by bktec scheduler consume.
 func parsePytestJSONBatchReport(data []byte) (runnerplugin.ParseBatchReportResponse, error) {
 	var tests *[]runnerplugin.TestEngineTest
 	if err := json.Unmarshal(data, &tests); err != nil {
@@ -272,7 +272,7 @@ func parsePytestJSONBatchReport(data []byte) (runnerplugin.ParseBatchReportRespo
 	for _, test := range *tests {
 		// A file that fails to collect has no tests to report, so its attempt
 		// errors. Other files keep their results: buildkite-pytest and
-		// --continue-on-collection-errors run them anyway, and pool consume
+		// --continue-on-collection-errors run them anyway, and scheduler consume
 		// already errors the batch when pytest stops at a collection error.
 		if test.Tags[pytestCollectionErrorTag] == "true" {
 			// An error outside a leased file, such as a package directory's
@@ -292,7 +292,7 @@ func parsePytestJSONBatchReport(data []byte) (runnerplugin.ParseBatchReportRespo
 }
 
 // parsePytestJUnitBatchReport handles the JUnit XML report of one pytest
-// command run by bktec pool consume.
+// command run by bktec scheduler consume.
 func parsePytestJUnitBatchReport(data []byte) (runnerplugin.ParseBatchReportResponse, error) {
 	tests, err := runnerplugin.ParseJUnitXML(data)
 	if err != nil {

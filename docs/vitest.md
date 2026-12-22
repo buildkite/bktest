@@ -79,12 +79,12 @@ export BUILDKITE_TEST_ENGINE_RETRY_COUNT=2
 
 ## Run tests from a Test Scheduler pool
 
-[Create a pool](./pool-run.md#create-the-pool-with-bktec-pool-plan) with `--test-runner vitest`. Pass the pool ID and fallback flag to each worker. Use the same working directory and file patterns in both steps.
+[Create a pool](./pool-run.md#create-the-pool-with-bktest-scheduler-plan) with `--test-runner vitest`. Pass the pool ID and fallback flag to each worker. Use the same working directory and file patterns in both steps.
 
 Run this command in each worker to start a new Vitest process for each batch of files:
 
 ```sh
-bktest pool run --suite-slug my-suite --test-runner vitest --result-path tmp/vitest-result.json --upload-results
+bktest scheduler run --suite-slug my-suite --test-runner vitest --result-path tmp/vitest-result.json --upload-results
 ```
 
 If the Buildkite test collector uploads your results, omit `--upload-results`. Configure both the JSON reporter and the Buildkite reporter in Vitest, and set the test and retry commands without `--reporter` options so they use your configured reporters:
@@ -106,4 +106,4 @@ npx vitest run {{testExamples}} --testNamePattern '{{testNamePattern}}' --report
 
 If you set `BUILDKITE_TEST_ENGINE_RETRY_CMD`, include `{{testExamples}}` so retries run only those files.
 
-To retry a failed file on any worker, set `--pool-retry-count` on `bktest pool plan`. This reruns the whole file, including tests that passed. Vitest pools don't support `--split-by-example` or a persistent runner after `--`.
+To retry a failed file on any worker, set `--pool-retry-count` on `bktest scheduler plan`. This reruns the whole file, including tests that passed. Vitest pools don't support `--split-by-example` or a persistent runner after `--`.

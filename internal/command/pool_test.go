@@ -343,7 +343,7 @@ func TestPoolPlanFallsBackOnlyWhenSchedulerUnavailable(t *testing.T) {
 
 func TestPoolPlanRejectsExistingIDBeforeDiscovery(t *testing.T) {
 	err := PoolPlan(context.Background(), &config.Config{PoolID: "existing"}, "missing-file", PlanOutputJSON, "")
-	require.ErrorContains(t, err, "pass the ID to pool run")
+	require.ErrorContains(t, err, "pass the ID to scheduler run")
 }
 
 func TestResolvePrecreatedPoolSnapshot(t *testing.T) {
@@ -368,7 +368,7 @@ func TestResolvePrecreatedPoolSnapshot(t *testing.T) {
 }
 
 // Test Scheduler sizes the pool for runners, the unit that leases, and
-// pool plan exports the jobs that run them.
+// scheduler plan exports the jobs that run them.
 func TestPoolPlanSizesJobsForRunnerCount(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "test_kites.py"), []byte("def test_it():\n    pass\n"), 0600))

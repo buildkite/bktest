@@ -21,7 +21,7 @@ This public repository holds the `bktest` CLI, written in Go at the root, and th
 
 ## CLI
 
-- `cmd/bktest` owns flags and environment variable bindings. `internal/command` runs `run`, `plan`, and `pool`; `internal/plan` handles selection and splitting; and `internal/runner` adapts each test runner, with `DetectRunner` mapping runner names to implementations.
+- `cmd/bktest` owns flags and environment variable bindings. `internal/command` runs `run`, `plan`, and `scheduler`; `internal/plan` handles selection and splitting; and `internal/runner` adapts each test runner, with `DetectRunner` mapping runner names to implementations.
 - Each runner's fixture project is in `internal/runner/testdata/<runner>`. The Ruby and Python runner contracts run against the in-tree collectors, so a collector change can break CLI CI.
 - Build with `go build ./cmd/bktest`. Release builds set the version in `packaging/cli/build.sh`, and the Homebrew formula's test expects `bktest --version` to print `v<version>`. CI also builds for macOS and Windows, so check platform-specific code with `CGO_ENABLED=0 GOOS=windows go build -o /dev/null ./cmd/bktest`.
 - Lint with CI's version: `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run`.

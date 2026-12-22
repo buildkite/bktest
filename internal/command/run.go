@@ -704,7 +704,7 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 }
 
 func logSignalAndExit(name string, signal syscall.Signal) {
-	// SIGINT and SIGTERM stop a run, like interrupting pool run's runner.
+	// SIGINT and SIGTERM stop a run, like interrupting scheduler run's runner.
 	interrupted := signal == syscall.SIGINT || signal == syscall.SIGTERM
 	err := fmt.Errorf("%s was terminated with signal: %v", name, signal)
 	if !interrupted {
