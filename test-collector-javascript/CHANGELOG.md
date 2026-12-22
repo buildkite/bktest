@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Vitest: report every attempt of a retried test in JSON uploads on Vitest 3 and later.
 - Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
 
 ## 1.17.0

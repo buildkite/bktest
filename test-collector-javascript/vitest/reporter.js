@@ -217,18 +217,35 @@ class VitestBuildkiteTestEngineReporter {
       const tests = Array.from(testModule.children.allTests()).filter((test) => this.ranByName(test));
       const { startTime, endTime } = this.fileTimings(tests, originStart);
 
-      return tests.map((test) => {
-        return {
-          id: randomUUID(),
-          ...testEngineRecord(test, prefixedTestPath),
-          history: {
-            section: 'top',
-            start_at: (startTime - originStart) / 1000,
-            end_at: (endTime - originStart) / 1000,
-            // Preserve null in JSON for tests with no execution timing.
-            duration: test.diagnostic()?.duration / 1000,
-          },
+      return tests.flatMap((test) => {
+        const diagnostic = test.diagnostic();
+        const record = testEngineRecord(test, prefixedTestPath);
+        const history = {
+          section: 'top',
+          start_at: (startTime - originStart) / 1000,
+          end_at: (endTime - originStart) / 1000,
         };
+
+        // Vitest reports a retried test once, with its retry count and the
+        // errors of every attempt, so each retried attempt is a failure here.
+        const retriedAttempts = Array.from({ length: diagnostic?.retryCount ?? 0 }, () => ({
+          id: randomUUID(),
+          ...record,
+          result: 'failed',
+          // Vitest times the test across all of its attempts, so the whole
+          // duration stays on the final one.
+          history: { ...history, duration: null },
+        }));
+
+        return [...retriedAttempts, {
+          id: randomUUID(),
+          ...record,
+          history: {
+            ...history,
+            // Preserve null in JSON for tests with no execution timing.
+            duration: diagnostic?.duration / 1000,
+          },
+        }];
       });
     });
 
