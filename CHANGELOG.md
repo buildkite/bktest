@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Speed up Jest dependency fingerprinting on large checkouts, reducing the wait before uploads.
+- Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
