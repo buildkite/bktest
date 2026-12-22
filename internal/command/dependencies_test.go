@@ -82,18 +82,20 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	assert.Equal(t, map[string]string{}, got)
 }
 
-func TestSkipPassedSelection(t *testing.T) {
+func TestResultHistorySelection(t *testing.T) {
 	const keys = `{"keys":["file:empty.js","file:missing.js","unknown:key"]}`
 	const full = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/a"},{"path":"app/b"},{"path":"app/c"}]}}}`
 	const selected = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/b"},{"path":"app/c"}]}},
-		"selection":{"strategy":"skip_passed","applied":true,"selected_count":2,"candidate_count":3},
+		"selection":{"strategy":"result_history","applied":true,"selected_count":2,"candidate_count":3},
 		"reasons":[{"selector":"b","reason":"dependency_changed","changed_keys":["file:empty.js"]},{"selector":"c","reason":"future_reason"}]}`
-	const zero = `{"parallelism":0,"tasks":{},"selection":{"strategy":"skip_passed","applied":true,"selected_count":0}}`
+	const zero = `{"parallelism":0,"tasks":{},"selection":{"strategy":"result_history","applied":true,"selected_count":0}}`
 	for _, tc := range []struct {
 		name, lookup, response, wantRun string
 	}{
 		{"run", keys, selected, "b c"},
 		{"plan then cached run", keys, selected, "b c"},
+		{"pass_only", keys, selected, "b c"},
+		{"any_pass", keys, selected, "b c"},
 		{"metadata opt-out", keys, selected, "b c"},
 		{"nothing selected", keys, zero, ""},
 		{"error plan", keys, `{"tasks":{}}`, "a b c"},
@@ -165,7 +167,11 @@ func TestSkipPassedSelection(t *testing.T) {
 					}
 					assert.JSONEq(t, `{"selectors":[{"value":"a"},{"value":"b"},{"value":"c"}]}`, string(body["tests"]))
 					if tc.lookup == keys && posts == 1 {
-						assert.JSONEq(t, `{"strategy":"skip_passed"}`, string(body["selection"]))
+						want := `{"strategy":"result_history"}`
+						if tc.name == "pass_only" || tc.name == "any_pass" {
+							want = `{"strategy":"result_history","params":{"skip":"` + tc.name + `"}}`
+						}
+						assert.JSONEq(t, want, string(body["selection"]))
 						assert.JSONEq(t, `{"fingerprints":{"file:empty.js":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","file:missing.js":"absent"}}`, string(body["dependency_map"]))
 						if tc.name == "rejected strategy" {
 							http.Error(w, `{"message":"unsupported selection"}`, 400)
@@ -190,7 +196,10 @@ func TestSkipPassedSelection(t *testing.T) {
 			if tc.name == "recording alone" {
 				t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
 			} else {
-				cfg.SelectionStrategy = "skip_passed"
+				cfg.SelectionStrategy = "result_history"
+				if tc.name == "pass_only" || tc.name == "any_pass" {
+					cfg.SelectionParams = map[string]string{"skip": tc.name}
+				}
 			}
 			stderr := captureStderr(t)
 			if tc.name == "plan then cached run" {

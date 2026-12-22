@@ -270,7 +270,7 @@ var collectGitMetadataFlag = &cli.BoolFlag{
 	Name:     "collect-git-metadata",
 	Category: "TEST SELECTION",
 	Usage: "Send git metadata with the plan request: commit details, branch, Buildkite context and the full git diff against the base branch. " +
-		"The skip_passed strategy skips the diff. " +
+		"The result_history strategy skips the diff. " +
 		"On by default when --selection-strategy is set. Set to false to opt out",
 	Sources: cli.NewValueSourceChain(nonEmptyEnvVar("BUILDKITE_TEST_ENGINE_COLLECT_GIT_METADATA")),
 }

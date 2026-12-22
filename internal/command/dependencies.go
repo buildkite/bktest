@@ -39,7 +39,7 @@ func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteS
 	return runner.FingerprintDependencies(root, keys), nil
 }
 
-const skipPassedStrategy = "skip_passed"
+const resultHistoryStrategy = "result_history"
 
 func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) *api.DependencyMapParams {
 	fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, "", cfg.LocationPrefix)

@@ -267,7 +267,7 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 		return plan.TestPlan{}, nil, err
 	}
 
-	if cfg.SelectionStrategy == skipPassedStrategy {
+	if cfg.SelectionStrategy == resultHistoryStrategy {
 		params.DependencyMap = dependencyPlanInputs(ctx, apiClient, cfg)
 		if params.DependencyMap == nil {
 			params.Selection = nil
@@ -286,7 +286,7 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 }
 
 func handlePlanError(cfg *config.Config, err error) error {
-	if cfg.SelectionStrategy == skipPassedStrategy {
+	if cfg.SelectionStrategy == resultHistoryStrategy {
 		_, syntax := errors.AsType[*json.SyntaxError](err)
 		_, invalidType := errors.AsType[*json.UnmarshalTypeError](err)
 		if syntax || invalidType {
@@ -302,7 +302,7 @@ func emptyPlan(cfg *config.Config, p plan.TestPlan) bool {
 	if p.SelectedNothing() {
 		return false
 	}
-	if cfg.SelectionStrategy != skipPassedStrategy {
+	if cfg.SelectionStrategy != resultHistoryStrategy {
 		return len(p.Tasks) == 0
 	}
 	for _, task := range p.Tasks {
@@ -348,7 +348,7 @@ func autoCollectGitMetadata(ctx context.Context, cfg *config.Config, runner git.
 	// Use user-provided base_branch from --metadata if present
 	explicit := cfg.Metadata["base_branch"]
 	remote := cfg.Remote
-	includeDiff := cfg.SelectionStrategy != skipPassedStrategy
+	includeDiff := cfg.SelectionStrategy != resultHistoryStrategy
 	baseBranch, err := git.ResolveBaseBranch(ctx, runner, explicit, remote)
 	if err == nil {
 		debug.Printf("auto-detected base branch: %s", baseBranch)
