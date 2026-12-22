@@ -286,13 +286,9 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 }
 
 func handlePlanError(cfg *config.Config, err error) error {
-	if cfg.SelectionStrategy == resultHistoryStrategy {
-		_, syntax := errors.AsType[*json.SyntaxError](err)
-		_, invalidType := errors.AsType[*json.UnmarshalTypeError](err)
-		if syntax || invalidType {
-			printWarn("Invalid plan", "Could not decode the dependency plan.")
-			return nil
-		}
+	if cfg.SelectionStrategy == resultHistoryStrategy && errors.Is(err, api.ErrInvalidPlan) {
+		printWarn("Invalid plan", "Could not decode the dependency plan.")
+		return nil
 	}
 	return handleError(err)
 }

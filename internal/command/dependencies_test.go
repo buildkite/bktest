@@ -82,6 +82,30 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	assert.Equal(t, map[string]string{}, got)
 }
 
+func TestResultHistoryForbiddenPlan(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("files", []byte("a\n"), 0600))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/dependency_map/keys") {
+			fmt.Fprint(w, `{"keys":[]}`)
+			return
+		}
+		http.Error(w, "Forbidden", http.StatusForbidden)
+	}))
+	defer server.Close()
+	cfg := getConfig()
+	cfg.ServerBaseURL = server.URL
+	cfg.SelectionStrategy = "result_history"
+	cfg.CollectGitMetadata = new(false)
+	cfg.TestRunner, cfg.TestCommand = "custom", `touch ran`
+	var output bytes.Buffer
+	setPlanWriter(t, &output)
+	assert.Error(t, Plan(t.Context(), cfg, "files", PlanOutputJSON, ""))
+	assert.Empty(t, output.String())
+	assert.Error(t, Run(t.Context(), cfg, "files"))
+	assert.NoFileExists(t, "ran")
+}
+
 func TestResultHistorySelection(t *testing.T) {
 	const keys = `{"keys":["file:empty.js","file:missing.js","unknown:key"]}`
 	const full = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/a"},{"path":"app/b"},{"path":"app/c"}]}}}`
@@ -100,6 +124,7 @@ func TestResultHistorySelection(t *testing.T) {
 		{"nothing selected", keys, zero, ""},
 		{"error plan", keys, `{"tasks":{}}`, "a b c"},
 		{"empty shard", keys, `{"tasks":{"0":{"tests":[]}},"selection":{"applied":false,"selected_count":0}}`, "a b c"},
+		{"invalid plan JSON", keys, `not JSON`, "a b c"},
 		{"malformed selection", keys, `{"tasks":{},"selection":{"applied":"true"}}`, "a b c"},
 		{"rejected strategy", keys, full, "a b c"},
 		{"unavailable", "404", full, "a b c"},
