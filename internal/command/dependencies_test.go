@@ -82,30 +82,29 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	assert.Equal(t, map[string]string{}, got)
 }
 
-func TestDependencySelection(t *testing.T) {
+func TestSkipPassedSelection(t *testing.T) {
 	const keys = `{"keys":["file:empty.js","file:missing.js","unknown:key"]}`
 	const full = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/a"},{"path":"app/b"},{"path":"app/c"}]}}}`
 	const selected = `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"app/b"},{"path":"app/c"}]}},
-		"selection":{"strategy":"dependency_map","applied":true,"selected_count":2,"candidate_count":3},
+		"selection":{"strategy":"skip_passed","applied":true,"selected_count":2,"candidate_count":3},
 		"reasons":[{"selector":"b","reason":"dependency_changed","changed_keys":["file:empty.js"]},{"selector":"c","reason":"future_reason"}]}`
-	const zero = `{"parallelism":0,"tasks":{},"selection":{"strategy":"dependency_map","applied":true,"selected_count":0}}`
+	const zero = `{"parallelism":0,"tasks":{},"selection":{"strategy":"skip_passed","applied":true,"selected_count":0}}`
 	for _, tc := range []struct {
-		name, mode, lookup, response, wantRun string
+		name, policy, lookup, response, wantRun string
 	}{
-		{"run", "change_based", keys, selected, "b c"},
-		{"plan then cached run", "result_reuse", keys, selected, "b c"},
-		{"metadata opt-out", "result_reuse", keys, selected, "b c"},
-		{"nothing selected", "result_reuse", keys, zero, ""},
-		{"error plan", "change_based", keys, `{"tasks":{}}`, "a b c"},
-		{"empty shard", "change_based", keys, `{"tasks":{"0":{"tests":[]}},"selection":{"applied":false,"selected_count":0}}`, "a b c"},
-		{"malformed selection", "result_reuse", keys, `{"tasks":{},"selection":{"applied":"true"}}`, "a b c"},
-		{"rejected strategy", "result_reuse", keys, full, "a b c"},
-		{"unavailable", "change_based", "404", full, "a b c"},
-		{"invalid keys", "result_reuse", `{}`, full, "a b c"},
-		{"no records", "change_based", `{"keys":[]}`, full, "a b c"},
-		{"unusable keys", "change_based", `{"keys":["unknown:key"]}`, full, "a b c"},
-		{"missing mode", "", "", full, "a b c"},
-		{"unknown mode", "future_mode", "", full, "a b c"},
+		{"run", "", keys, selected, "b c"},
+		{"plan then cached run", "", keys, selected, "b c"},
+		{"explicit policy", "all_green", keys, selected, "b c"},
+		{"metadata opt-out", "", keys, selected, "b c"},
+		{"nothing selected", "any_green", keys, zero, ""},
+		{"error plan", "", keys, `{"tasks":{}}`, "a b c"},
+		{"empty shard", "", keys, `{"tasks":{"0":{"tests":[]}},"selection":{"applied":false,"selected_count":0}}`, "a b c"},
+		{"malformed selection", "", keys, `{"tasks":{},"selection":{"applied":"true"}}`, "a b c"},
+		{"rejected strategy", "all_green", keys, full, "a b c"},
+		{"unavailable", "", "404", full, "a b c"},
+		{"invalid keys", "", `{}`, full, "a b c"},
+		{"no records", "", `{"keys":[]}`, full, "a b c"},
+		{"unusable keys", "", `{"keys":["unknown:key"]}`, full, "a b c"},
 		{"recording alone", "", "", full, "a b c"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,7 +166,11 @@ func TestDependencySelection(t *testing.T) {
 					}
 					assert.JSONEq(t, `{"selectors":[{"value":"a"},{"value":"b"},{"value":"c"}]}`, string(body["tests"]))
 					if tc.lookup == keys && posts == 1 {
-						assert.JSONEq(t, `{"strategy":"dependency_map","params":{"mode":"`+tc.mode+`"}}`, string(body["selection"]))
+						want := `{"strategy":"skip_passed"}`
+						if tc.policy != "" {
+							want = `{"strategy":"skip_passed","params":{"require":"` + tc.policy + `"}}`
+						}
+						assert.JSONEq(t, want, string(body["selection"]))
 						assert.JSONEq(t, `{"fingerprints":{"file:empty.js":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","file:missing.js":"absent"}}`, string(body["dependency_map"]))
 						if tc.name == "rejected strategy" {
 							http.Error(w, `{"message":"unsupported selection"}`, 400)
@@ -192,9 +195,9 @@ func TestDependencySelection(t *testing.T) {
 			if tc.name == "recording alone" {
 				t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
 			} else {
-				cfg.SelectionStrategy = "dependency_map"
-				if tc.mode != "" {
-					cfg.SelectionParams = map[string]string{"mode": tc.mode}
+				cfg.SelectionStrategy = "skip_passed"
+				if tc.policy != "" {
+					cfg.SelectionParams = map[string]string{"require": tc.policy}
 				}
 			}
 			stderr := captureStderr(t)

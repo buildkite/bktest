@@ -806,6 +806,14 @@ bktec run --selection-strategy random --selection-param sample_rate=0.25
 The sample is fixed per plan identifier, so every node in a step runs the same
 sample. If no tests are sampled, bktec runs nothing and the job passes.
 
+The experimental `skip_passed` strategy asks Test Engine to skip tests that
+previously passed with the same inputs. To opt in, pass `--selection-strategy skip_passed`
+to `bktest run` or `bktest plan`. Recording dependencies alone doesn't enable selection.
+
+If `bktest` can't get usable dependency fingerprints, it requests the full suite.
+If Test Engine selects zero tests, `bktest` runs nothing. It doesn't report
+previous passes as new results.
+
 #### Git metadata
 
 When a selection strategy is set, `plan`, `run` and `pool` also collect git
@@ -817,7 +825,7 @@ includes:
   numstat, and the **full `git diff`**, which contains your source changes
 - context fields (branch name, base branch, pipeline slug, build UUID)
 
-With `--selection-strategy dependency_map`, `bktest run` and `bktest plan`
+With `--selection-strategy skip_passed`, `bktest run` and `bktest plan`
 collect commit and context fields but skip all diff data. They send dependency
 fingerprints even when you opt out of Git metadata collection.
 
