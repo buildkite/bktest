@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs. Requires Test Engine support.
+- Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs. The summary shows how many tests Test Engine selected for each reason.
 - Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders.
 
 ## 3.10.0 - 2026-12-17
