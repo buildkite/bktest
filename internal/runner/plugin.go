@@ -23,12 +23,12 @@ type PluginRunner struct {
 	testProcessEnv map[string]string
 }
 
-func newBuiltin(name string, r RunnerConfig) (*PluginRunner, error) {
+func newBuiltin(name string, request runnerplugin.ConfigureRequest) (*PluginRunner, error) {
 	newHandler, ok := runners.Builtin[name]
 	if !ok {
 		return nil, fmt.Errorf("unsupported value for BUILDKITE_TEST_ENGINE_TEST_RUNNER: runner value %q is invalid, possible values are 'rspec', 'jest', 'vitest', 'cypress', 'playwright', 'pytest', 'gotest', 'cucumber', or 'custom'", name)
 	}
-	info, err := newHandler().Configure(runnerplugin.ConfigureRequest{Config: r})
+	info, err := newHandler().Configure(request)
 	if err != nil {
 		if name == "pytest" {
 			return nil, cli.Exit("Error: "+err.Error(), 1)

@@ -115,12 +115,11 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 `), 0600))
 	require.NoError(t, os.WriteFile("custom.cjs", nil, 0600))
 	require.NoError(t, os.WriteFile("retry.cjs", nil, 0600))
-	j, err := newBuiltin("jest", RunnerConfig{
+	j := NewJest(RunnerConfig{
 		TestCommand:      "node run.js {{resultPath}} --config custom.cjs {{testExamples}}",
 		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}} -c=retry.cjs",
 		ResultPath:       "result.json",
 	})
-	require.NoError(t, err)
 	cases := []plan.TestCase{
 		{Format: plan.TestCaseFormatSelector, Value: "./a/same.js"}, {Path: "missed.js"},
 		{Path: "b/same.js"}, {Path: "missing.js"}, {Path: "incomplete.js"},
@@ -203,11 +202,10 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[a].IncompleteReasons(), extra)
 	}
 
-	inline, err := newBuiltin("jest", RunnerConfig{
+	inline := NewJest(RunnerConfig{
 		TestCommand: `node run.js {{resultPath}} --config='{"verbose":true}' {{testExamples}}`,
 		ResultPath:  "result.json",
 	})
-	require.NoError(t, err)
 	t.Setenv("EXTRA_RECORD", "")
 	r = NewRunResult(nil)
 	require.NoError(t, inline.Run(r, cases, false))

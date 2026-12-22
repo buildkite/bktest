@@ -228,24 +228,10 @@ func (s *poolSource) outcome() error {
 	return s.err
 }
 
-func reportedTestKey(test runner.ReportedTest) string {
-	if test.TestCase.Identifier != "" {
-		return test.TestCase.Identifier
-	}
-	// Runners without test IDs, such as Jest, identify tests by file and name.
-	if test.TestCase.Scope != "" || test.TestCase.Name != "" {
-		return strings.Join([]string{test.Selector, test.TestCase.Scope, test.TestCase.Name}, "\x00")
-	}
-	if test.TestCase.Path != "" {
-		return test.TestCase.Path
-	}
-	return test.Location
-}
-
 func (s *poolSource) recordSettled(results *poolResults) {
 	tests, errored := results.settled()
 	for _, test := range tests {
-		s.reportedTests[reportedTestKey(test.test)] = test
+		s.reportedTests[test.test.Key()] = test
 	}
 	for _, attempt := range errored {
 		s.erroredWork[attempt.ID] = attempt
@@ -276,7 +262,7 @@ func poolSummary(sources []*poolSource) ([]poolReportedTest, []api.LeaseAttempt)
 		if order := strings.Compare(attemptSelector(a.entry), attemptSelector(b.entry)); order != 0 {
 			return order
 		}
-		return strings.Compare(reportedTestKey(a.test), reportedTestKey(b.test))
+		return strings.Compare(a.test.Key(), b.test.Key())
 	})
 	slices.SortFunc(errored, func(a, b api.LeaseAttempt) int { return strings.Compare(a.ID, b.ID) })
 	return failed, errored
