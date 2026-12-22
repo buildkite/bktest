@@ -2,7 +2,7 @@
 
 Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) collectors for JavaScript test frameworks ✨
 
-⚒ **Supported test frameworks:** Jest, Jasmine, Mocha, Cypress, Playwright, Vitest, and [more coming soon](https://github.com/buildkite/test-collector-javascript/issues?q=is%3Aissue+is%3Aopen+label%3A%22test+frameworks%22).
+⚒ **Supported test frameworks:** Jest, Jasmine, Mocha, Cypress, Playwright, Vitest, and [more coming soon](https://github.com/buildkite/bktest/issues).
 
 📦 **Supported CI systems:** Buildkite, GitHub Actions, CircleCI, and others via the `BUILDKITE_ANALYTICS_*` environment variables.
 
@@ -24,6 +24,8 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Jest
 
+    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest-collector#readme).
+
     Update your [Jest configuration](https://jestjs.io/docs/configuration):<br>
 
     ```js
@@ -38,6 +40,14 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     // Enable column + line capture for Test Engine
     testLocationInResults: true
     ```
+
+    Dependency recording is experimental and disabled by default. The record format may change. Enabling it writes local records only; it does not upload dependencies or enable dependency-based test selection.
+
+    To [record dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#record-dependencies) with Jest 29 or 30, set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. bktest supplies the runtime by default. If you run Jest directly, set `runtime: 'buildkite-test-collector/jest/runtime'`.
+
+    Records go to `<rootDir>/tmp/jest-depmap/records`. Run the full suite when Babel or Jest configuration changes. The recorder can't see lookups outside Jest's sandbox.
+
+    Prefer `BUILDKITE_ANALYTICS_TOKEN`: `jest --showConfig` and config-dumping reporters can print reporter options.
 
     If you would like to pass in the API token using a custom environment variable, you can do so using the report options.
 
@@ -54,21 +64,9 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     ];
     ```
 
-    To submit results as OpenTelemetry spans instead of a JSON upload (experimental), set `otelEnabled: true` in the reporter options (only `true` and the case-insensitive string `'true'` turn it on; `'false'`, `'1'` and `1` are off) and use the collector's test environment. Both settings are required: without the `testEnvironment` (or a custom environment not built with the collector's `extend()`), the reporter warns and uploads results as JSON. OpenTelemetry submission supports Jest 27 and newer. See [OpenTelemetry submission](docs/opentelemetry.md).
-
-    ```js
-    // jest.config.js
-    module.exports = {
-      reporters: [
-        "default",
-        ["buildkite-test-collector/jest/reporter", { otelEnabled: true }],
-      ],
-      testEnvironment: "buildkite-test-collector/jest/environment",
-      testLocationInResults: true,
-    };
-    ```
-
     ### Vitest
+
+    See a [working Vitest example](https://github.com/buildkite/bktest-examples/tree/main/vitest-collector#readme).
 
     Supports Vitest 1–5. Vitest 5 requires Node.js 22.12+; the reporter
     configuration below is unchanged when upgrading from Vitest 4.
@@ -132,7 +130,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Mocha
 
-    [Install mocha-multi-reporters](https://github.com/stanleyhlng/mocha-multi-reporters) in your project:<br>
+    [Install mocha-multi-reporters](https://github.com/stanleyhlng/mocha-multi-reporters) in your project (Mocha 12 needs 1.5.2 or later):<br>
 
     ```
     npm install mocha-multi-reporters --save-dev
@@ -172,6 +170,8 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Playwright
 
+    See a [working Playwright example](https://github.com/buildkite/bktest-examples/tree/main/playwright-collector#readme).
+
     Update your [Playwright configuration](https://playwright.dev/docs/test-configuration):<br>
 
     ```js
@@ -184,10 +184,12 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     ],
     ```
 
+    Prefer `BUILDKITE_ANALYTICS_TOKEN` (or `BUILDKITE_TESTS_OTLP_TOKEN` for OpenTelemetry) so the credential stays out of your Playwright configuration. The collector omits its `token` option from Playwright's JSON report, but does not redact other credentials in your configuration or test output. Redaction failures warn that reports may contain credentials, but do not prevent uploads.
+
     If you would like to pass in the API token using a custom environment variable, you can do so using the report options.
 
     ```js
-    // jest.config.js
+    // playwright.config.js
 
     // Send results to Test Engine
     reporter: [
@@ -205,6 +207,8 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     This will be threaded through to Test Engine as an execution tag with key set to `type` and value set to `feature`.
 
    ### Cypress
+
+   See a [working Cypress example](https://github.com/buildkite/bktest-examples/tree/main/cypress#readme).
 
    Update your [Cypress configuration](https://docs.cypress.io/guides/references/configuration):<br>
 
@@ -240,6 +244,16 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     git push origin add-bk-test-engine
     ```
 
+## 🔭 OpenTelemetry (experimental)
+
+See a working OpenTelemetry example for [Jest](https://github.com/buildkite/bktest-examples/tree/main/jest-otel#readme), [Vitest](https://github.com/buildkite/bktest-examples/tree/main/vitest-otel#readme), or [Playwright](https://github.com/buildkite/bktest-examples/tree/main/playwright-otel#readme).
+
+Jest, Vitest and Playwright can also send results as OpenTelemetry traces, with
+HTTP calls, database queries and your own spans under each test in Jest and
+Vitest, and steps in Playwright. JSON uploads stay the default.
+
+The [OpenTelemetry guide](docs/opentelemetry.md) covers setup, billing and limits.
+
 ## 📓 Notes
 
 This jest collector uses the [`onRunComplete`](https://jestjs.io/docs/configuration#custom-reporters) hook to report test results to the Buildkite API. This interferes with the [`--forceExit`](https://jestjs.io/docs/cli#--forceexit) CLI option and interrupts the request that sends tests results, meaning that no data will be available for your test suite. It's recommended to use [`--detectOpenHandles`](https://jestjs.io/docs/cli#--detectopenhandles) to find any hanging process and clean them up and remove the use of `--forceExit`.
@@ -250,7 +264,7 @@ To enable debugging output, set the `BUILDKITE_ANALYTICS_DEBUG_ENABLED` environm
 
 ## 🔜 Roadmap
 
-See the [GitHub 'enhancement' issues](https://github.com/buildkite/test-collector-javascript/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) for planned features. Pull requests are always welcome, and we’ll give you feedback and guidance if you choose to contribute 💚
+See the [GitHub 'enhancement' issues](https://github.com/buildkite/bktest/issues) for planned features. Pull requests are always welcome, and we’ll give you feedback and guidance if you choose to contribute 💚
 
 ## ⚒ Developing
 
@@ -270,7 +284,7 @@ Useful resources for developing collectors include the [Buildkite Test Engine do
 
 ## 👩‍💻 Contributing
 
-Bug reports and pull requests are welcome on GitHub at https://github.com/buildkite/test-collector-javascript
+Bug reports and pull requests are welcome on GitHub at https://github.com/buildkite/bktest/issues
 
 ## 🚀 Releasing
 

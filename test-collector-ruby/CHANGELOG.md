@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+* Fix `ArgumentError` when using WebMock 3.37.0 or later with HTTP clients
+  such as Typhoeus.
+
+## v2.18.0
+
+* Add a separate OSC 7501 marker for each failed RSpec example, Minitest test
+  or Cucumber scenario so you can jump to each failure in supported logs.
+
+## v2.17.2
+
+* Fix the collector failing to load in Bundler apps on Ruby 4.0 that don't already depend on `logger`.
+* Fix `ThreadError: deadlock; recursive locking` when SIGINT or SIGTERM
+  interrupts `buildkite-rspec` while it waits for more work.
+* Fix missing test result uploads on Minitest 6.
+
 ## v2.17.1
 
 * Failed tests with no instrumented work no longer send OpenTelemetry phase

@@ -22,7 +22,6 @@ enum BuildkiteTelemetryAttribute {
   static let executionExternalID = "buildkite.test.execution.external_id"
   static let executionLocation = "buildkite.test.location"
   static let executionScope = "buildkite.test.scope"
-  static let executionVia = "buildkite.execution.via"
   static let frameworkName = "buildkite.test.framework.name"
   static let jobID = "buildkite.job_id"
   static let message = "buildkite.message"
@@ -31,6 +30,8 @@ enum BuildkiteTelemetryAttribute {
   static let stepID = "buildkite.step_id"
   static let tagPrefix = "buildkite.tag."
   static let testName = "buildkite.test.name"
+  static let xctestBundleName = "buildkite.test.xctest.bundle_name"
+  static let xctestRuntimeClass = "buildkite.test.xctest.runtime_class"
 }
 
 /// Per-value length caps applied before export so one oversized value cannot
@@ -50,7 +51,6 @@ enum TelemetryLimit {
 }
 
 private enum TelemetryValue {
-  static let executionVia = "otlp"
   static let frameworkName = "xctest"
   static let rootSpanName = "test.execution"
   static let skippedResult = "skipped"
@@ -223,6 +223,8 @@ private final class SynchronousOtlpTraceExporter: FailureReportingSpanExporter, 
     return nil
   }
 
+  var retryAfter: TimeInterval? { self.httpClient.retryAfter }
+
   func export(spans: [SpanData], explicitTimeout: TimeInterval?) -> SpanExporterResultCode {
     self.httpClient.prepare(timeout: explicitTimeout)
     _ = self.exporter.export(spans: spans, explicitTimeout: explicitTimeout)
@@ -274,6 +276,7 @@ private final class SynchronousHTTPClient: HTTPClient {
   private let lock = NSLock()
   private let session: URLSession
   private var _outcome: Result<Void, SpanExportFailure>?
+  private var _retryAfter: TimeInterval?
   private let requestTimeout: TimeInterval
   private var _timeout: TimeInterval?
 
@@ -293,6 +296,7 @@ private final class SynchronousHTTPClient: HTTPClient {
   func prepare(timeout: TimeInterval?) {
     self.lock.lock()
     self._outcome = nil
+    self._retryAfter = nil
     self._timeout = min(timeout ?? self.requestTimeout, self.requestTimeout)
     self.lock.unlock()
   }
@@ -302,6 +306,12 @@ private final class SynchronousHTTPClient: HTTPClient {
     self.lock.lock()
     defer { self.lock.unlock() }
     return self._outcome
+  }
+
+  var retryAfter: TimeInterval? {
+    self.lock.lock()
+    defer { self.lock.unlock() }
+    return self._retryAfter
   }
 
   func send(
@@ -322,6 +332,9 @@ private final class SynchronousHTTPClient: HTTPClient {
 
       self?.lock.lock()
       self?._outcome = outcome
+      // bktec sends a delay in seconds. Missing or nonnumeric headers use the
+      // processor's 1 s fallback; the processor also caps excessive delays.
+      self?._retryAfter = httpResponse?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
       self?.lock.unlock()
 
       // The collector owns failed-span requeueing. Always report transport
@@ -366,6 +379,9 @@ extension TelemetryClient {
       environment: environment,
       logger: logger
     ) else { return nil }
+
+    let mode = environment.otlpToken != nil ? "synchronous bktec relay handoff" : "batched direct export"
+    logger?.info("OpenTelemetry test execution mode: \(mode) to \(configuration.endpoint.redactedForLogs)")
 
     func makeExporter(for stream: SpanStream) -> any SpanExporter {
       SynchronousOtlpTraceExporter(
@@ -447,14 +463,19 @@ private final class LiveTelemetryClient {
       uploadTags: uploadTags
     )
     self.childProviderResource = resource
-    let rootProcessor = SynchronousExecutionSpanProcessor(exporter: rootExporter, logger: logger)
+    let rootProcessor = ExecutionSpanProcessor(
+      exporter: rootExporter,
+      logger: logger,
+      environment: environment,
+      synchronous: environment.otlpToken != nil
+    )
     self.executionProvider = Self.makeProvider(
       resource: resource,
       processor: rootProcessor,
       spanLimits: rootSpanLimits
     )
     self.tracer = self.executionProvider.get(
-      instrumentationName: TestCollector.name,
+      instrumentationName: "buildkite-test-collector",
       instrumentationVersion: TestCollector.version
     )
 
@@ -514,11 +535,16 @@ private final class LiveTelemetryClient {
     set(BuildkiteTelemetryAttribute.executionExternalID, .string(test.id.uuidString))
     set(SemanticConventions.Test.caseName.rawValue, .string(qualifiedTestName))
     set(SemanticConventions.Test.suiteName.rawValue, .string(test.className))
+    if let bundleName = test.xctestBundleName {
+      set(BuildkiteTelemetryAttribute.xctestBundleName, .string(bundleName))
+    }
+    if let runtimeClass = test.xctestRuntimeClass {
+      set(BuildkiteTelemetryAttribute.xctestRuntimeClass, .string(runtimeClass))
+    }
 
     // The Swift SDK keeps the most recently set attributes when the span's
-    // start-time attribute limit is exceeded. Set the three synthesis fields
-    // last so even a limit of three still produces a usable execution.
-    set(BuildkiteTelemetryAttribute.executionVia, .string(TelemetryValue.executionVia))
+    // start-time attribute limit is exceeded. Set the run key and result last
+    // so even a limit of two still produces a usable execution.
     set(BuildkiteTelemetryAttribute.runKey, .string(self.runKey))
     // Reserve the result's place before test code can consume the remaining
     // attribute budget. finishExecution replaces this placeholder.

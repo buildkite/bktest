@@ -2,7 +2,6 @@
 //!
 //! Deserialisation of JSON input from Rust.
 
-use crate::payload::Payload;
 use serde::Deserialize;
 
 /// # SuiteEvent
@@ -55,6 +54,8 @@ pub enum TestEvent {
         exec_time: f64,
         stdout: Option<String>,
         stderr: Option<String>,
+        message: Option<String>,
+        reason: Option<String>,
     },
     #[serde(rename = "ignored")]
     Ignored { name: String },
@@ -80,17 +81,9 @@ pub enum Event {
     },
 }
 
-/// Attempt to parse a single line if JSON.
-///
-/// Attempts to convert `line` into an `Event` and push it into `Payload`.
-pub fn parse_line(line: &str, payload: &mut Payload) {
-    if line.chars().find(|c| !c.is_whitespace()) != Some('{') {
-        return;
+pub fn parse_line(line: &str) -> Option<Event> {
+    if !line.trim_start().starts_with('{') {
+        return None;
     }
-
-    let maybe_event: serde_json::Result<Event> = serde_json::from_str(line);
-
-    if let Ok(event) = maybe_event {
-        payload.push(event);
-    }
+    serde_json::from_str(line).ok()
 }

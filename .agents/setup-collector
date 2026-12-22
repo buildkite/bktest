@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+export PATH="$HOME/.local/bin:$PATH"
+
+install_javascript() (
+  cd "$repo_root/test-collector-javascript"
+  # A warm npm ci still deletes/reinstalls 791 packages (~6s measured).
+  # Invalidate on all workspace manifests and the actual Node/npm versions.
+  local fingerprint
+  fingerprint="$( { sha256sum package.json package-lock.json examples/*/package.json; node --version; npm --version; } | sha256sum)"
+  if [[ ! -f node_modules/.orb-dependencies || "$(cat node_modules/.orb-dependencies)" != "$fingerprint" ]]; then
+    npm ci --no-audit --no-fund
+    printf '%s\n' "$fingerprint" > node_modules/.orb-dependencies
+  fi
+  npx --no-install playwright install chromium
+  npm exec --no --workspace examples/cypress -- cypress install
+  npm exec --no --workspace examples/cypress -- cypress verify
+)
+install_python() (
+  cd "$repo_root/test-collector-python"
+  uv sync --locked --all-extras
+)
+install_ruby() (
+  cd "$repo_root/test-collector-ruby"
+  if ! gem list --installed --exact bundler --version 2.3.25 >/dev/null; then
+    gem install bundler --version 2.3.25 --no-document
+  fi
+  bundle _2.3.25_ check || bundle _2.3.25_ install --jobs 4
+)
+install_rust() (
+  cd "$repo_root/test-collector-rust"
+  rustup component add clippy rustfmt
+  cargo fetch --locked
+)
+install_elixir() (
+  cd "$repo_root/test_collector_elixir"
+  if ! mix archive | grep -q 'hex-'; then mix local.hex --force; fi
+  mix local.rebar --if-missing --force
+  mix deps.get --check-locked
+  MIX_ENV=test mix deps.compile
+)
+install_dotnet() (
+  cd "$repo_root/test-collector-dotnet"
+  dotnet restore
+)
+install_swift() (
+  cd "$repo_root/test-collector-swift"
+  swift package resolve
+)
+install_android() (
+  cd "$repo_root/test-collector-android"
+  if [[ ! -x "$ANDROID_HOME/cmdline-tools/19.0/bin/sdkmanager" ]]; then
+    local download
+    download="$(mktemp -d)"
+    trap 'rm -rf -- "$download"' EXIT
+    curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o "$download/tools.zip"
+    unzip -q "$download/tools.zip" -d "$download"
+    mkdir -p "$ANDROID_HOME/cmdline-tools"
+    mv "$download/cmdline-tools" "$ANDROID_HOME/cmdline-tools/19.0"
+  fi
+  # License acceptance is needed for the public Android SDK packages below.
+  # Feed a finite stream rather than `yes | ...` (SIGPIPE under pipefail).
+  sdkmanager --sdk_root="$ANDROID_HOME" --licenses <<< "$(printf 'y\n%.0s' {1..100})"
+  sdkmanager --sdk_root="$ANDROID_HOME" 'platforms;android-34' 'build-tools;34.0.0' 'platform-tools'
+  # Resolve the actual test/lint configurations, not just Gradle's wrapper.
+  # No emulator, publishing, analytics uploads, or persistent Gradle daemon.
+  ./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+    --init-script "$repo_root/.agents/android-dependencies.gradle" orbDependencies
+)
+
+case "$*" in
+  javascript|python|ruby|rust|elixir|dotnet|swift|android) ;;
+  *)
+    echo 'Usage: .agents/setup-collector {javascript|python|ruby|rust|elixir|dotnet|swift|android}' >&2
+    exit 2
+    ;;
+esac
+
+environment="$(mise -C "$repo_root/.agents" env -s bash)"
+eval "$environment"
+"install_$1"

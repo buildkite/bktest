@@ -18,7 +18,7 @@ import time
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Generator, List, Optional, Tuple
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -46,9 +46,11 @@ INCOMPATIBLE_OPTIONS = {
     "collectonly": "--collect-only",
     "jsonpath": "--json",
     "tag_filters": "--tag-filters",
-    "numprocesses": "-n (pytest-xdist)",
     "reruns": "--reruns (pytest-rerunfailures)",
 }
+
+# pytest-xdist's names for a worker, which bktest sets for each of a job's runners.
+WORKER_ENV = "PYTEST_XDIST_WORKER"
 
 JsonDict = Dict[str, Any]
 Selector = Tuple[Path, List[str]]
@@ -162,6 +164,33 @@ def _matches(selector: Selector, path: Path, names: List[str]) -> bool:
     return names[:len(scope)] == scope and name in (candidate, candidate.split("[", 1)[0])
 
 
+class _RunnerWorker:  # pylint: disable=too-few-public-methods
+    """pytest plugin that names this runner like a pytest-xdist worker
+
+    pytest-xdist's worker_id fixture and pytest-django's per-worker test
+    database suffix read pytest-xdist's own worker config, which a runner
+    doesn't have. Registered after them, these fixtures take their place.
+    """
+
+    def __init__(self, worker: str):
+        self.worker = worker
+
+    @pytest.fixture(scope="session")
+    def worker_id(self) -> str:
+        """Return this runner's worker name, such as gw0"""
+        return self.worker
+
+    @pytest.fixture(scope="session")
+    def django_db_modify_db_settings_xdist_suffix(self) -> None:
+        """Suffix pytest-django's test databases with this runner's worker name"""
+        # Only runs when pytest-django requests it, so it's installed then.
+        # pylint: disable=import-outside-toplevel,import-error
+        from pytest_django.fixtures import _set_suffix_to_test_databases
+        from pytest_django.lazy_django import skip_if_no_django
+        skip_if_no_django()
+        _set_suffix_to_test_databases(suffix=self.worker)
+
+
 class PytestRunner:
     """pytest plugin that runs batches from bktec in one pytest session"""
 
@@ -176,6 +205,17 @@ class PytestRunner:
         self.collection_errors: List[TestData] = []
         self.tests: List[Tuple[pytest.Item, Path, List[str]]] = []
         self.collected: List[Path] = []
+        self.directories: Dict[Path, pytest.Collector] = {}
+
+    # pytest 7 has no pytest_collect_directory hook.
+    @pytest.hookimpl(hookwrapper=True, optionalhook=True)
+    def pytest_collect_directory(self, path: Path) -> Generator[None, Any, None]:
+        """pytest_collect_directory hook callback to reuse each directory's collector across
+        batches, as pytest 9.1 and later scope conftest fixtures to that collector object"""
+        outcome = yield
+        directory = outcome.get_result()
+        if directory is not None:
+            outcome.force_result(self.directories.setdefault(path, directory))
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_configure(self, config: pytest.Config) -> None:
@@ -190,6 +230,17 @@ class PytestRunner:
             raise pytest.UsageError(
                 "incompatible options for the persistent runner, as bktec supplies "
                 f"and retries tests: {', '.join(invalid)}")
+        # pytest-xdist distributes tests whenever --dist and --tx are set, which
+        # -n sets for it, and its workers never receive the runner's batches.
+        if getattr(config.option, "dist", "no") != "no" and getattr(config.option, "tx", None):
+            raise pytest.UsageError(
+                "the persistent runner can't distribute tests with pytest-xdist "
+                "(-n, --dist or --tx); run several runners with "
+                "bktest pool run --runner-count instead")
+
+        worker = os.environ.get(WORKER_ENV)
+        if worker and not hasattr(config, "workerinput"):
+            config.pluginmanager.register(_RunnerWorker(worker), "buildkite-runner-worker")
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_collection(self, session: pytest.Session) -> bool:  # pylint: disable=unused-argument
@@ -245,7 +296,13 @@ class PytestRunner:
             return
 
         known = {item.nodeid for item, _, _ in self.tests}
-        items = session.perform_collect([str(path) for path in paths])
+        # Collection errors are reported per batch below, so keep the collector
+        # from sending a span for them now.
+        otel, collector.otel = collector.otel, None
+        try:
+            items = session.perform_collect([str(path) for path in paths])
+        finally:
+            collector.otel = otel
         self.collected.extend(paths)
         self.tests.extend((item, Path(str(item.path)), item.nodeid.split("::")[1:])
                           for item in items if item.nodeid not in known)
@@ -344,7 +401,10 @@ class PytestRunner:
             path = Path(os.path.abspath(error.file_name or ""))
             if any(path == selected or path in selected.parents or selected in path.parents
                    for selected, _ in selectors):
-                collector.payload = collector.payload.push_test_data(replace(error, id=uuid4()))
+                execution = replace(error, id=uuid4())
+                collector.payload = collector.payload.push_test_data(execution)
+                if collector.otel is not None:
+                    collector.otel.report(execution)
 
         report = list(collector.payload.as_json()["data"])
         # Upload executions before acknowledging the batch; bktec decides its outcome.
@@ -378,7 +438,7 @@ class PytestRunner:
         """Upload and discard the collector's test executions"""
         payload = collector.payload
         collector.payload = replace(payload, data=())
-        if payload.data and self.api.token:
+        if payload.data and self.api.token and collector.otel is None:
             list(self.api.submit(payload))
 
     def _finish(self, session: pytest.Session, collector: Any) -> None:

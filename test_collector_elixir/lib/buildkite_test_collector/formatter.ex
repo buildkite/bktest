@@ -44,7 +44,7 @@ defmodule BuildkiteTestCollector.Formatter do
           required(:start_at) => Instant.t(),
           required(:end_at) => Instant.t(),
           optional(:duration) => Duration.t(),
-          optional(:detail) => String.t()
+          optional(:detail) => TestResult.span_detail()
         }
 
   @typedoc """
@@ -53,7 +53,7 @@ defmodule BuildkiteTestCollector.Formatter do
   @type span_with_duration :: %{
           required(:section) => :http | :sql | :sleep | :annotation,
           required(:duration) => Duration.t(),
-          optional(:detail) => String.t()
+          optional(:detail) => TestResult.span_detail()
         }
 
   @doc """
@@ -63,6 +63,10 @@ defmodule BuildkiteTestCollector.Formatter do
   test analytics.
 
   It's probably better to use the helpers in the `Tracing` module.
+
+  For `:annotation` spans, set `detail` to `%{content: "message"}`. Detail is
+  passed through unchanged; a plain string does not populate the annotation's
+  `detail.content` field.
 
   ## Example
 
@@ -150,6 +154,11 @@ defmodule BuildkiteTestCollector.Formatter do
     case Map.pop(state.timings, test_id) do
       {%Instant{} = start_time, timings} ->
         test_result = TestResult.new(test, start_time)
+
+        if test_result.result == "failed" do
+          BuildkiteTestCollector.ProgramStatus.error(test_result, test.state)
+        end
+
         test_result = Enum.reduce(test_spans, test_result, &TestResult.add_span(&2, &1))
 
         payload =
@@ -160,7 +169,7 @@ defmodule BuildkiteTestCollector.Formatter do
           {:ok, payload} ->
             {:noreply, %{state | timings: timings, payload: payload}}
 
-          {:error, reason} ->
+          {:error, reason, payload} ->
             Logger.warning("Error sending test suite analytics batch: #{inspect(reason)}")
             {:noreply, %{state | timings: timings, payload: payload}}
         end

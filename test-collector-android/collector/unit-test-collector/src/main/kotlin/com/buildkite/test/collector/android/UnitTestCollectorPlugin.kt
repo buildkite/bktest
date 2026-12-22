@@ -18,6 +18,15 @@ class UnitTestCollectorPlugin : Plugin<Project> {
         val extension = project.extensions.findByType(UnitTestCollectorExtension::class.java)
             ?: project.extensions.create("buildkiteTestAnalytics", UnitTestCollectorExtension::class.java)
 
+        extension.runId?.let { runId ->
+            val output = project.layout.buildDirectory.dir("outputs/connected_android_test_additional_output")
+            val forward = project.tasks.register("reportBuildkiteInstrumentedFailures") { task ->
+                task.doLast { ProgramStatus.forwardFailures(output.get().asFile, runId) }
+            }
+            project.tasks.matching { it.name.startsWith("connected") && it.name.endsWith("AndroidTest") }
+                .configureEach { it.finalizedBy(forward) }
+        }
+
         project.tasks.withType(Test::class.java).configureEach { test ->
             val testEnvironmentProvider = UnitTestEnvironmentProvider()
             val testSuiteApiToken = testEnvironmentProvider.testSuiteApiToken
@@ -39,7 +48,7 @@ class UnitTestCollectorPlugin : Plugin<Project> {
             val testListener = UnitTestListener(
                 testUploader = BuildKiteTestDataUploader(
                     testSuiteApiToken = testSuiteApiToken,
-                    runEnvironment = testEnvironmentProvider.getRunEnvironment(),
+                    runEnvironment = testEnvironmentProvider.getRunEnvironment().copy(testRunner = "gradle"),
                     uploadTags = uploadTags,
                     logger = logger
                 ),

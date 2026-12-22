@@ -189,7 +189,7 @@ def harness(tmp_path):
 
     servers = []
 
-    def start(pulls, *args):
+    def start(pulls, *args, **extra_env):
         host = FakeHost(tmp_path / "runner.sock", pulls, events)
         servers.append(host)
         threading.Thread(target=host.serve_forever, daemon=True).start()
@@ -199,6 +199,7 @@ def harness(tmp_path):
             "BUILDKITE_TEST_ENGINE_RUNNER_SOCKET": str(tmp_path / "runner.sock"),
             "BUILDKITE_ANALYTICS_TOKEN": "fake",
             "BUILDKITE_ANALYTICS_API_URL": f"http://127.0.0.1:{uploads.server_port}/v1",
+            **extra_env,
         })
         process = subprocess.Popen([*RUNNER, *args], cwd=project, env=env, text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -239,10 +240,13 @@ def test_runs_every_batch_in_one_pytest_session(harness):
               {"format": "selector", "value": "test_b.py"}),
         batch("b_3", {"format": "file", "path": "test_broken.py"}),
         {"type": "done", "reason": "plan_completed"},
-    ])
+    ], BUILDKITE_PROGRAM_STATUS="true")
     output, _ = process.communicate(timeout=60)
 
     assert process.returncode == 0, output
+    assert output.count("\x1b]7501;state=working:") == 1
+    assert output.count("\x1b]7501;state=error:") == 1
+    assert "\x1b\\___" in output
     assert "[buildkite-pytest] Running batch b_2:" in output
     assert "[buildkite-pytest]   test_a.py::test_flaky" in output
 
@@ -290,6 +294,71 @@ def test_runs_every_batch_in_one_pytest_session(harness):
         ("upload", ["test_broken.py"]),
         ("host", "POST", "/v1/batches/b_3/results"),
     ]
+
+
+def test_keeps_directory_fixtures_visible_to_later_batches(harness):
+    start, project, _, _ = harness
+    # Leave one conftest.py, so the default import mode can import it as `conftest`.
+    (project / "conftest.py").unlink()
+    (project / "tests").mkdir()
+    (project / "other").mkdir()
+    (project / "tests/conftest.py").write_text("""
+import pytest
+
+@pytest.fixture(scope="session")
+def shared():
+    with open("shared.log", "a") as f:
+        f.write("setup\\n")
+    return 42
+""")
+    for name in ("one", "two", "three"):
+        (project / f"tests/test_{name}.py").write_text(f"def test_{name}(shared): assert shared == 42\n")
+    (project / "other/test_other.py").write_text("def test_other(shared): pass\n")
+
+    host, process = start([
+        batch("b_1", {"format": "file", "path": "tests/test_one.py"}),
+        batch("b_2", {"format": "file", "path": "tests/test_two.py"}),
+        batch("b_3", {"format": "file", "path": "other/test_other.py"}),
+        batch("b_4", {"format": "file", "path": "tests/test_three.py"}),
+        {"type": "done", "reason": "plan_completed"},
+    ])
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == 0, output
+    assert results(host) == {
+        "b_1": {"tests/test_one.py::test_one": "passed"},
+        "b_2": {"tests/test_two.py::test_two": "passed"},
+        # A conftest's fixtures stay visible only to tests in its directory.
+        "b_3": {"other/test_other.py::test_other": "failed"},
+        "b_4": {"tests/test_three.py::test_three": "passed"},
+    }
+    assert "fixture 'shared' not found" in output
+    # Later batches reuse the session fixture rather than setting it up again.
+    assert (project / "shared.log").read_text() == "setup\n"
+
+
+def test_otel_mode_sends_a_span_for_every_batch_report(harness, receiver):
+    start, _, uploads, _ = harness
+    host, process = start([
+        batch("b_1", {"format": "file", "path": "test_broken.py"}),
+        batch("b_2", {"format": "file", "path": "test_b.py"},
+              {"format": "file", "path": "test_broken.py"}),
+        {"type": "done", "reason": "plan_completed"},
+    ], BUILDKITE_ANALYTICS_OTEL_ENABLED="true",
+       BUILDKITE_ANALYTICS_OTLP_ENDPOINT=f"{receiver.url}/v1/traces")
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == 0, output
+    assert results(host) == {
+        "b_1": {"::test_broken.py": "failed"},
+        "b_2": {"test_b.py::test_b": "passed", "::test_broken.py": "failed"},
+    }
+    assert uploads.uploads == []
+    # Every execution reported to bktec is also exported, each with its own id.
+    spans = receiver.spans("test")
+    assert sorted(span.attributes["buildkite.test.name"] for span in spans) == \
+        ["test_b", "test_broken.py", "test_broken.py"]
+    assert len({span.attributes["buildkite.test.execution.external_id"] for span in spans}) == 3
 
 
 def test_retries_a_class_test_with_a_new_instance(harness):
@@ -351,3 +420,28 @@ def test_rejects_options_that_select_or_stop_tests(harness, args):
     assert process.returncode == pytest.ExitCode.USAGE_ERROR, output
     assert "incompatible options for the persistent runner" in output
     assert host.requests == []
+
+
+@pytest.mark.parametrize("args", [["-n", "2"], ["--dist", "load", "--tx", "2*popen"]])
+def test_rejects_distributing_tests_with_xdist(harness, args):
+    start, _, _, _ = harness
+    host, process = start([], *args)
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == pytest.ExitCode.USAGE_ERROR, output
+    assert "bktest pool run --runner-count" in output
+    assert host.requests == []
+
+
+def test_names_the_runner_like_an_xdist_worker(harness):
+    start, project, _, _ = harness
+    (project / "test_worker.py").write_text(
+        "def test_worker_id(worker_id):\n    assert worker_id == 'gw3'\n")
+    host, process = start([
+        batch("b_1", {"format": "file", "path": "test_worker.py"}),
+        {"type": "done", "reason": "plan_completed"},
+    ], PYTEST_XDIST_WORKER="gw3")
+    output, _ = process.communicate(timeout=60)
+
+    assert process.returncode == 0, output
+    assert results(host) == {"b_1": {"test_worker.py::test_worker_id": "passed"}}

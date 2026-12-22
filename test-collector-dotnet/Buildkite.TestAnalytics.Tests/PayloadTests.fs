@@ -12,7 +12,7 @@ let getEnvVarFactory (env: Map<string, string>) : (string -> string) =
 
 let rand = Random()
 
-let expectedVersion = "0.1.4.0"
+let expectedVersion = "0.2.0.0"
 
 [<Fact>]
 let ``when it detects a Buildkite CI environment it returns an empty payload`` () =

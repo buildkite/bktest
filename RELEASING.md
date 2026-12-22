@@ -1,14 +1,15 @@
-# Releasing collectors
-
-This is the public release guide for every collector in this repository. It
-describes the release contract without documenting credentials or private
-infrastructure.
+# Releasing bktest and its collectors
 
 Anyone can prepare a release pull request. Pushing release tags, publishing
 packages, approving release jobs, and creating GitHub releases require the
 appropriate GitHub, Buildkite, or package-registry permissions. If you do not
 have those permissions, prepare the pull request and ask a Buildkite Test
 Engine maintainer to complete the release.
+
+## CLI releases
+
+Plain `v3.x.y` and `v3.x.y-rc.N` tags are reserved for the CLI; collectors use
+the prefixed tags below. Follow the [CLI release guide](docs/cli-release.md).
 
 ## Shared release contract
 
@@ -19,7 +20,7 @@ Engine maintainer to complete the release.
 3. An authorized maintainer tags the merge commit using
    `<collector-directory>/vX.Y.Z`, or a collector-supported prerelease form
    described below. Tags are scoped because all collectors share this
-   repository; do not create an unprefixed release tag.
+   repository; do not create an unprefixed tag for a collector release.
 
    ```sh
    git tag test-collector-python/v1.10.0 <release-merge-sha>
@@ -31,6 +32,8 @@ Engine maintainer to complete the release.
 5. Verify the version on its package registry, then create a
    [GitHub release](https://github.com/buildkite/bktest/releases/new) from the
    existing prefixed tag. Include a short summary and a link to the package.
+   Leave **Set as the latest release** unchecked. GitHub Latest is reserved
+   for the stable CLI.
 
 Treat pushed release tags and published package versions as immutable. Never
 put registry credentials in this repository or in release notes.
@@ -69,7 +72,8 @@ with a publish confirmation step. An authorized Buildkite maintainer then:
 
 Untagged builds are safe rehearsals. If the publish confirmation step is
 absent from a tag build, stop rather than trying to publish around the
-pipeline: the tag does not exactly match `<collector-directory>/vX.Y.Z`.
+pipeline: check that the tag matches the collector's supported release
+format below.
 
 ### Ruby (RubyGems)
 
@@ -88,6 +92,14 @@ In the release pull request, update `pyproject.toml` and run `uv lock` so
 not publish from this monorepo.
 
 Use a `test-collector-python/vX.Y.Z` tag and the automated process above.
+Numbered prereleases use Python's `aN`, `bN` or `rcN` suffixes, for example
+`1.10.0a1`, `1.10.0b1` or `1.10.0rc1`. The tag must match the version exactly:
+`test-collector-python/v1.10.0b1`, not `v1.10.0-beta.1`.
+
+Prereleases use the same PyPI package and manual publish confirmation as
+stable releases. Pin an exact version to try one, for example
+`pip install 'buildkite-test-collector[otel]==1.10.0b1'`. Normal upgrades
+from a stable release do not opt into prereleases.
 
 ### Android (Maven Central)
 
@@ -111,13 +123,15 @@ repository that existing consumers already use.
 
 Swift supports stable `test-collector-swift/vX.Y.Z` tags and numbered beta or
 release-candidate tags such as `test-collector-swift/v2.0.0-beta.1` and
-`test-collector-swift/v2.0.0-rc.1`. It has no version file to update. Use the
-automated process above. The pipeline extracts `test-collector-swift/` from the
+`test-collector-swift/v2.0.0-rc.1`. In the release pull request, update
+`version` in `Sources/Core/TestCollector.swift`, the changelog, and the
+README's exact-version installation example. Use the automated process
+above. The pipeline extracts `test-collector-swift/` from the
 tagged bktest history, checks that it extends the existing release mirror, and
 pushes the corresponding plain version tag. It never updates the standalone
 repository's default branch.
 
-Do not create an unprefixed tag in bktest or push a release tag directly to
+Do not create an unprefixed Swift tag in bktest or push a release tag directly to
 the standalone repository. After publishing, verify that the plain tag is
 present there and resolves through Swift Package Manager.
 

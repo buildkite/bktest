@@ -36,7 +36,10 @@ public struct TestCollector {
       logger: logger
     )
 
-    self.observer = TestObserver(logger: logger, telemetry: telemetry)
+    self.observer = TestObserver(
+      logger: logger,
+      telemetry: telemetry
+    )
   }
 
   /// Annotates the current test.
@@ -82,5 +85,5 @@ public struct TestCollector {
 
   public static let endpoint = "https://tests-otlp.buildkite.com/v1/traces"
   static let name = "test-collector-swift"
-  static let version = "2.0.0-beta.2"
+  static let version = "2.0.0-beta.6"
 }

@@ -1,14 +1,11 @@
 const diagnosticsChannel = require('diagnostics_channel')
-const { warn, describeError } = require('./warn')
+const { warnOncePerRun, describeError } = require('./warn')
 
-const EXPORT_TIMEOUT_MILLISECONDS = 30000
-const EXPORT_RESULT_SUCCESS = 0
-const EXPORT_RESULT_FAILED = 1
+// Keep the stock timeout; shutdown also aborts sockets, including connects.
+const EXPORT_TIMEOUT_MILLISECONDS = 10000
+const RESPONSE_CHANNEL = 'http.client.response.finish'
 
-// The SDK's OTLP exporter reads OTEL_EXPORTER_OTLP_* when it is constructed
-// and merges env headers into explicit ones, so bktec's relay token or a
-// vendor's auth header would leak into the Buildkite request. Only
-// BUILDKITE_* variables may configure this exporter.
+// Do not merge another OTLP destination's credentials into our headers.
 const withoutExporterEnv = (build) => {
   const removed = {}
   for (const key of Object.keys(process.env)) {
@@ -17,41 +14,26 @@ const withoutExporterEnv = (build) => {
       delete process.env[key]
     }
   }
-  try {
-    return build()
-  } finally {
-    Object.assign(process.env, removed)
-  }
+  try { return build() } finally { Object.assign(process.env, removed) }
 }
 
-const RESPONSE_CHANNEL = 'http.client.response.finish'
-
-// Names a failed export the way the other collectors do: the HTTP status,
-// "timeout", or the network error's code, falling back to the SDK's message.
-// The SDK reports exhausted retries of a 429, 502, 503 or 504 without the
-// status, so the exporter remembers the status of its last error response.
 const failureCause = (error, lastErrorStatus) => {
-  if (typeof error?.code === 'number') return String(error.code)
-  if (typeof error?.code === 'string') return error.code
+  if (typeof error?.code === 'number' || typeof error?.code === 'string') return String(error.code)
   if (/^Request (timed out|Timeout)$/.test(error?.message)) return 'timeout'
   if (lastErrorStatus && /retryable status/.test(error?.message)) return String(lastErrorStatus)
-  if (error instanceof Error) return error.message.split('\n')[0]
-  return String(error)
+  return error instanceof Error ? error.message.split('\n')[0] : String(error)
 }
 
-const errorClass = (error) => (error instanceof Error ? error.name : typeof error)
-
-// Builds one OTLP/HTTP protobuf exporter for a single span stream and counts
-// what passes through it, since the SDK exposes no hook for export outcomes.
-// `metrics` is mutated: handed, exported, failed and lastFailure.
-// `onSettled(spans, succeeded)` runs after every batch's outcome has been
-// counted.
-//
-// The exporter's own concurrency limit (default 30) fails batches outright
-// instead of queueing them; the batch processor already bounds what is in
-// flight (one batch at a time on its timer, the whole queue on a flush), so
-// the limit is lifted rather than turned into a reason to drop results.
-const createExporter = ({ sdk, endpoint, token, runKey, stream, metrics, onSettled = () => {} }) => {
+const createExporter = ({ sdk, endpoint, token, runKey, stream, metrics, directory }) => {
+  const controller = new AbortController()
+  const { Agent } = require(new URL(endpoint).protocol === 'https:' ? 'https' : 'http')
+  const agent = new Agent({ keepAlive: true, timeout: EXPORT_TIMEOUT_MILLISECONDS, signal: controller.signal })
+  let lastErrorStatus
+  const addRequest = agent.addRequest.bind(agent)
+  agent.addRequest = (request, ...args) => {
+    request.once('error', (error) => { metrics.lastFailure = failureCause(error, lastErrorStatus) })
+    return addRequest(request, ...args)
+  }
   const exporter = withoutExporterEnv(() => new sdk.exporter.OTLPTraceExporter({
     url: endpoint,
     headers: {
@@ -59,22 +41,23 @@ const createExporter = ({ sdk, endpoint, token, runKey, stream, metrics, onSettl
       'Buildkite-Tests-Run-Key': runKey,
       'Buildkite-Tests-Span-Stream': stream,
     },
-    compression: 'gzip',
-    timeoutMillis: EXPORT_TIMEOUT_MILLISECONDS,
-    concurrencyLimit: Infinity,
+    compression: 'gzip', timeoutMillis: EXPORT_TIMEOUT_MILLISECONDS, concurrencyLimit: Infinity,
+    // Node 18 can refuse a connection before request.start exposes the agent.
+    httpAgentOptions: () => agent,
   }))
-  const warnedKinds = new Set()
-
-  let lastErrorStatus = null
+  const matches = (request) => request.getHeader('buildkite-tests-run-key') === runKey &&
+    request.getHeader('buildkite-tests-span-stream') === stream
   const recordStatus = ({ request, response }) => {
     try {
-      if (response.statusCode >= 300 && request.getHeader('buildkite-tests-run-key') === runKey &&
-        request.getHeader('buildkite-tests-span-stream') === stream) {
+      if (response.statusCode >= 300 && matches(request)) {
         lastErrorStatus = response.statusCode
+        metrics.lastFailure = String(response.statusCode)
+        const value = response.headers['retry-after']
+        const seconds = Number(value)
+        if (value !== undefined) metrics.retryAt = Number.isFinite(seconds)
+          ? Date.now() + Math.max(0, seconds * 1000) : Date.parse(value)
       }
-    } catch {
-      // Every HTTP response in the process passes through here; none may throw.
-    }
+    } catch { /* HTTP diagnostics must never break the test run. */ }
   }
   diagnosticsChannel.subscribe(RESPONSE_CHANNEL, recordStatus)
 
@@ -82,36 +65,33 @@ const createExporter = ({ sdk, endpoint, token, runKey, stream, metrics, onSettl
     export(spans, resultCallback) {
       metrics.handed += spans.length
       let settled = false
-      const settle = (result, cause) => {
+      const settle = (result) => {
         if (settled) return
         settled = true
-        const succeeded = result?.code === EXPORT_RESULT_SUCCESS
-        if (succeeded) {
+        if (result?.code === 0) {
           metrics.exported += spans.length
           metrics.lastFailure = null
         } else {
           metrics.failed += spans.length
-          metrics.lastFailure = cause ?? failureCause(result?.error, lastErrorStatus)
+          metrics.lastFailure = failureCause(result?.error, lastErrorStatus)
         }
-        onSettled(spans, succeeded)
         resultCallback(result)
       }
-
       try {
-        exporter.export(spans, settle)
+        // BSP normally suppresses export tracing. There is no BSP in the parent.
+        sdk.api.context.with(sdk.core.suppressTracing(sdk.api.ROOT_CONTEXT), () => exporter.export(spans, settle))
       } catch (error) {
-        // The batch processor does not catch a throwing exporter, so a throw
-        // here would escape into the test run.
-        const kind = errorClass(error)
-        if (!warnedKinds.has(kind)) {
-          warnedKinds.add(kind)
-          warn(`Could not export OpenTelemetry spans: ${describeError(error)}. Further ${kind} export failures will not be reported.`)
-        }
-        settle({ code: EXPORT_RESULT_FAILED, error }, kind)
+        warnOncePerRun(directory, `export-${error.name}`, `Could not export OpenTelemetry spans: ${describeError(error)}`)
+        settle({ code: 1, error })
       }
     },
-    forceFlush: () => exporter.forceFlush(),
-    shutdown: () => {
+    shutdown() {
+      // A queued stock retry must fail without constructing a Socket with an
+      // already-aborted signal (which can emit an unhandled Socket error).
+      agent.createConnection = (_options, callback) => {
+        process.nextTick(callback, Object.assign(new Error('Export drain ended'), { code: 'ABORT_ERR' }))
+      }
+      controller.abort()
       diagnosticsChannel.unsubscribe(RESPONSE_CHANNEL, recordStatus)
       return exporter.shutdown()
     },

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import CI from '../util/ci.js'
 import uploadTestResults from '../util/uploadTestResults.js'
 import Paths from '../util/paths'
+import reportFailure from '../util/reportFailure.js'
+import { warn } from '../util/otel/warn.js'
 
 /*
  * Vites JsonReporter returns all the test results we need
@@ -19,6 +21,22 @@ class VitestBuildkiteTestEngineReporter extends JsonReporter {
   onInit(ctx) {
     super.onInit(ctx)
     this._paths = new Paths({ rootDir: ctx.config.root }, this._testEnv.location_prefix)
+    if (this._options?.otelEnabled === true) {
+      warn('otelEnabled is set, but OpenTelemetry submission needs Vitest 3 or newer; results were not uploaded (no JSON fallback).')
+    }
+  }
+
+  // JsonReporter drops the retry count when it serializes the tasks.
+  onFinished(files = this.ctx.state.getFiles()) {
+    const visit = (tasks, file, scope) => {
+      for (const task of tasks) {
+        const title = scope ? `${scope} ${task.name}` : task.name
+        if (task.type === 'suite') visit(task.tasks, file, title)
+        else reportFailure(title, file, task.result?.state === 'fail' ? 'failed' : 'passed', task.result?.retryCount)
+      }
+    }
+    for (const file of files) visit(file.tasks, this._paths.prefixTestPath(file.filepath), '')
+    return super.onFinished(files)
   }
 
   /*
@@ -27,6 +45,7 @@ class VitestBuildkiteTestEngineReporter extends JsonReporter {
    * https://github.com/vitest-dev/vitest/blob/33b930a12feb9f8932b10ed9e41e078200f62379/packages/vitest/src/node/reporters/json.ts#L208
    */
   async writeReport(reportString) {
+    if (this._options?.otelEnabled === true) return
     const report = JSON.parse(reportString);
     const originStart = report.startTime;
     const testResults = report.testResults.flatMap((testResult) => {

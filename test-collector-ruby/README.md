@@ -33,6 +33,8 @@ end
 
 #### RSpec
 
+See a [working RSpec example](https://github.com/buildkite/bktest-examples/tree/main/rspec-collector#readme).
+
 Add the following code to your RSpec setup file:
 
 ```ruby
@@ -49,6 +51,8 @@ BUILDKITE_ANALYTICS_TOKEN=xyz rspec
 
 #### Minitest
 
+See a [working Minitest example](https://github.com/buildkite/bktest-examples/tree/main/minitest#readme).
+
 Add the following code to your Minitest setup file:
 
 ```ruby
@@ -57,6 +61,8 @@ require 'buildkite/test_collector'
 Buildkite::TestCollector.configure(hook: :minitest)
 ```
 
+If you use `minitest-reporters` with Minitest 6, call `Minitest::Reporters.use!` before `Buildkite::TestCollector.configure`.
+
 Run your tests locally:
 
 ```shell
@@ -64,6 +70,8 @@ BUILDKITE_ANALYTICS_TOKEN=xyz rake
 ```
 
 #### Cucumber
+
+See a [working Cucumber example](https://github.com/buildkite/bktest-examples/tree/main/cucumber-collector#readme).
 
 Add the following code to your Cucumber setup file:
 
@@ -85,6 +93,8 @@ Add the `BUILDKITE_ANALYTICS_TOKEN` secret to your CI, push your changes to a br
 
 ### OpenTelemetry submission (experimental)
 
+See a [working RSpec OpenTelemetry example](https://github.com/buildkite/bktest-examples/tree/main/rspec-otel#readme).
+
 RSpec suites can submit each test execution as an OpenTelemetry trace. Each
 trace is rooted in a `test.execution` span carrying the test's name, location,
 result, and failure detail. Phase spans underneath it, `test.setup`,
@@ -104,9 +114,9 @@ default. Enable it when you configure the collector:
 Buildkite::TestCollector.configure(hook: :rspec, otel_enabled: true)
 ```
 
-When enabled, OpenTelemetry is the only submission path. Every `test.execution` span includes
-`buildkite.execution.via=otlp`, which tells Buildkite to synthesize the test
-execution from the span. Nothing is uploaded to `/v1/uploads`.
+When enabled, OpenTelemetry is the only submission path. Buildkite synthesizes
+each test execution from its `test.execution` span. Nothing is uploaded to
+`/v1/uploads`.
 
 This requires Ruby 3.3 or newer and the optional `opentelemetry-sdk` and
 `opentelemetry-exporter-otlp` gems, which the collector does not install. If

@@ -2,20 +2,21 @@ const { randomUUID } = require('crypto')
 const CI = require('../util/ci')
 const Paths = require('../util/paths')
 const Mocha = require('mocha')
-const Runnable = require('mocha/lib/runnable')
 const uploadTestResults = require('../util/uploadTestResults')
 const failureExpanded = require('../util/failureExpanded')
+const reportFailure = require('../util/reportFailure')
 
 const {
   EVENT_TEST_BEGIN,
   EVENT_TEST_END,
+  EVENT_TEST_RETRY,
 } = Mocha.Runner.constants
 
 const {
   STATE_PASSED,
   STATE_PENDING,
   STATE_FAILED,
-} = Runnable.constants
+} = Mocha.Runnable.constants
 
 class MochaBuildkiteTestEngineReporter {
   constructor(runner, options, testRunner = 'mocha') {
@@ -29,7 +30,14 @@ class MochaBuildkiteTestEngineReporter {
       .on(EVENT_TEST_BEGIN, (test) => {
         this.testStarted(test)
       })
+      // Mocha skips test end when it schedules a retry.
+      .on(EVENT_TEST_RETRY, (test) => {
+        reportFailure(test.fullTitle(), this._paths.prefixTestPath(this.getRootParentFile(test)))
+      })
       .on(EVENT_TEST_END, (test) => {
+        if (test.state === STATE_FAILED) {
+          reportFailure(test.fullTitle(), this._paths.prefixTestPath(this.getRootParentFile(test)))
+        }
         this.testFinished(test)
       })
   }

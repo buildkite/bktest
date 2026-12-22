@@ -2,17 +2,31 @@
 
 module Buildkite::TestCollector::RSpecPlugin
   class Reporter
-    RSpec::Core::Formatters.register self, :example_passed, :example_failed, :example_pending, :dump_summary
+    RSpec::Core::Formatters.register self, :example_passed, :example_failed, :example_pending, :start_dump, :dump_summary
 
     attr_reader :output
 
     def initialize(output)
       Buildkite::TestCollector.session = Buildkite::TestCollector::Session.new unless Buildkite::TestCollector.otel_enabled?
       @output = output
+      @markers = {}.compare_by_identity
+    end
+
+    # rspec-retry calls this before clearing the failed attempt's exception.
+    # Only the final attempt receives a normal RSpec result notification.
+    def retry(example)
+      return unless example.exception
+
+      Buildkite::TestCollector::ProgramStatus.failure { [example.full_description, example.exception] }
     end
 
     def handle_example(notification)
       example = notification.example
+      if example.execution_result.status == :failed
+        marker = Buildkite::TestCollector::ProgramStatus.build { [example.full_description, notification.exception] }
+        (@markers[example] ||= []) << marker if marker
+      end
+
       trace = Buildkite::TestCollector.uploader.traces[example.id]
       # A failing before(:context) or an outer around hook that raises first
       # fails the example without entering our around(:each). The span is the
@@ -49,7 +63,27 @@ module Buildkite::TestCollector::RSpecPlugin
       end
     end
 
+    def start_dump(_notification)
+      return if @markers.empty?
+
+      # Decorate just one built-in console formatter, never a report file or
+      # the shared notification that JSON and other formatters also receive.
+      formatter = RSpec.configuration.formatters.find do |candidate|
+        next unless candidate.instance_of?(RSpec::Core::Formatters::ProgressFormatter) ||
+                    candidate.instance_of?(RSpec::Core::Formatters::DocumentationFormatter)
+
+        stream = candidate.output
+        stream = stream.output if stream.is_a?(RSpec::Core::OutputWrapper)
+        (stream.equal?($stdout) || stream.equal?($stderr)) && Buildkite::TestCollector::ProgramStatus.enabled?(stream)
+      end
+      formatter.extend(FailureBlocks).buildkite_markers = @markers if formatter
+    end
+
     def dump_summary(_notification)
+      # A retry can recover before RSpec prints failures. Other formatters
+      # may never print a native block at all.
+      @markers.each_value { |attempts| attempts.each(&:write) }
+      @markers.clear
       return if Buildkite::TestCollector.otel_enabled?
 
       Buildkite::TestCollector.session.send_remaining_data
@@ -61,6 +95,25 @@ module Buildkite::TestCollector::RSpecPlugin
     alias_method :example_pending, :handle_example
 
     private
+
+    module FailureBlocks
+      attr_writer :buildkite_markers
+
+      def dump_failures(notification)
+        return super if @buildkite_markers.empty?
+        return if notification.failure_notifications.empty?
+
+        section = +"\nFailures:\n"
+        notification.failure_notifications.each_with_index do |failure, index|
+          block = failure.fully_formatted(index + 1)
+          attempts = @buildkite_markers[failure.example]
+          marked = attempts&.last&.wrap(block)
+          attempts.pop if marked
+          section << (marked || block)
+        end
+        output.puts section
+      end
+    end
 
     def finish_otel_span(trace)
       return unless trace.otel_span
