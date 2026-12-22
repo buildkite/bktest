@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update `buildkite-pytest` error messages to use `bktest scheduler run`.
+
 ## 1.11.0
 
 - Jump to each failed pytest attempt in Buildkite job logs when program

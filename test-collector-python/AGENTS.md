@@ -1,6 +1,6 @@
 # test-collector-python
 
-A pytest plugin, registered through the `pytest11` entry point, that sends results to Test Engine. `src/buildkite_test_collector/collector/` builds and uploads payloads, `pytest_plugin/` holds the pytest hooks and the OpenTelemetry path, and `pytest_runner.py` is the persistent runner that `bktest pool run` drives over a socket.
+A pytest plugin, registered through the `pytest11` entry point, that sends results to Test Engine. `src/buildkite_test_collector/collector/` builds and uploads payloads, `pytest_plugin/` holds the pytest hooks and the OpenTelemetry path, and `pytest_runner.py` is the persistent runner that `bktest scheduler run` drives over a socket.
 
 ## Build and test
 

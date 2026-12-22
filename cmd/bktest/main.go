@@ -23,6 +23,7 @@ import (
 var cfg = config.New()
 
 func main() {
+	resolveSchedulerAlias(os.Args[1:])
 	programstatus.Init(statusRecordID(os.Args[1:]))
 	if err := cliCommand.Run(context.Background(), os.Args); err != nil {
 		// Errors from before a command's action runs, such as invalid flags.
@@ -31,8 +32,24 @@ func main() {
 	}
 }
 
+// urfave/cli lists aliases in help. Resolve the old name only in the root
+// command position, leaving flag values and runner arguments alone.
+func resolveSchedulerAlias(args []string) {
+	for i, arg := range args {
+		switch {
+		case arg == "--":
+			return
+		case strings.HasPrefix(arg, "-"), arg == "help", arg == "h":
+			continue
+		case arg == "pool":
+			args[i] = "scheduler"
+		}
+		return
+	}
+}
+
 // statusRecordID names the program status record of the command args run after
-// its full name, such as bktest/pool/run, or bktest when it names no command.
+// its full name, such as bktest/scheduler/run, or bktest when it names no command.
 func statusRecordID(args []string) string {
 	id, cmd := "bktest", cliCommand
 	for _, arg := range args {
@@ -115,10 +132,10 @@ func poolPlan(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	if cfg.PoolID != "" {
-		return fmt.Errorf("bktec pool plan: --pool-id / BUILDKITE_TEST_ENGINE_POOL_ID is for pool run; omit it to plan a pool")
+		return fmt.Errorf("bktec scheduler plan: --pool-id / BUILDKITE_TEST_ENGINE_POOL_ID is for scheduler run; omit it to plan a pool")
 	}
 	if err := cfg.ValidateForPoolPlan(); err != nil {
-		return fmt.Errorf("bktec pool plan: invalid configuration:\n%w", err)
+		return fmt.Errorf("bktec scheduler plan: invalid configuration:\n%w", err)
 	}
 	output := command.PlanOutputJSON
 	if cmd.IsSet("pipeline-upload") {
@@ -138,7 +155,7 @@ func poolRun(ctx context.Context, cmd *cli.Command) error {
 
 func poolExec(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() == 0 {
-		return fmt.Errorf("pool exec requires -- <persistent-runner> [arguments...]")
+		return fmt.Errorf("scheduler exec requires -- <persistent-runner> [arguments...]")
 	}
 	if cmd.Int("local-retry-count") < 0 {
 		return fmt.Errorf("local-retry-count must not be negative")
@@ -161,7 +178,7 @@ func poolExec(ctx context.Context, cmd *cli.Command) error {
 
 func poolConsume(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() > 0 {
-		return fmt.Errorf("pool consume takes no arguments; set the test command with --test-command")
+		return fmt.Errorf("scheduler consume takes no arguments; set the test command with --test-command")
 	}
 	if cmd.Int("local-retry-count") < 0 {
 		return fmt.Errorf("local-retry-count must not be negative")

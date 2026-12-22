@@ -1,4 +1,4 @@
-"""Persistent pytest runner for `bktec pool exec`.
+"""Persistent pytest runner for `bktest scheduler run`.
 
 The runner starts pytest once, then pulls batches from bktec over the runner
 protocol and runs each batch in the same pytest session. Each test file is
@@ -222,7 +222,7 @@ class PytestRunner:
         """pytest_configure hook callback to reject incompatible options before collection"""
         if not os.environ.get(SOCKET_ENV):
             raise pytest.UsageError(
-                f"{SOCKET_ENV} is required; run buildkite-pytest with bktec pool exec")
+                f"{SOCKET_ENV} is required; run buildkite-pytest with bktest scheduler run")
 
         invalid = [flag for dest, flag in INCOMPATIBLE_OPTIONS.items()
                    if getattr(config.option, dest, None)]
@@ -236,7 +236,7 @@ class PytestRunner:
             raise pytest.UsageError(
                 "the persistent runner can't distribute tests with pytest-xdist "
                 "(-n, --dist or --tx); run several runners with "
-                "bktest pool run --runner-count instead")
+                "bktest scheduler run --runner-count instead")
 
         worker = os.environ.get(WORKER_ENV)
         if worker and not hasattr(config, "workerinput"):

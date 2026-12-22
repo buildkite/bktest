@@ -117,15 +117,15 @@ func (c *Config) ValidateForPoolPlan() error {
 	return nil
 }
 
-// validatePoolWorker checks what pool run needs to lease from a pool that
-// bktec pool plan created, or to run a local split when pool plan fell back.
+// validatePoolWorker checks what scheduler run needs to lease from a pool that
+// bktec scheduler plan created, or to run a local split when scheduler plan fell back.
 // Workers never create pools themselves.
 func (c *Config) validatePoolWorker() error {
 	if c.PoolLeaseTTLSeconds < 1 || c.PoolLeaseTTLSeconds > 600 {
 		c.errs.appendFieldError("--pool-lease-ttl-seconds / BUILDKITE_TEST_ENGINE_POOL_LEASE_TTL_SECONDS", "must be between 1 and 600 seconds")
 	}
 	if c.PoolID == "" && !c.PoolFallback {
-		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_POOL_ID", "must be set; create the pool with bktec pool plan and pass its ID to pool run with --pool-id or BUILDKITE_TEST_ENGINE_POOL_ID")
+		c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_POOL_ID", "must be set; create the pool with bktec scheduler plan and pass its ID to scheduler run with --pool-id or BUILDKITE_TEST_ENGINE_POOL_ID")
 	}
 	c.validatePoolAPI()
 	if len(c.errs) > 0 {

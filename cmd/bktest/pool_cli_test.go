@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +15,34 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 )
+
+func TestSchedulerAlias(t *testing.T) {
+	if os.Getenv("BKTEST_CLI_CHILD") == "1" {
+		os.Args = os.Args[3:]
+		cliCommand.EnableShellCompletion = true
+		main()
+		return
+	}
+
+	invoke := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestSchedulerAlias$", "--", "bktest"}, args...)...)
+		cmd.Env = append(os.Environ(), "BKTEST_CLI_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		return string(out)
+	}
+	for _, name := range []string{"scheduler", "pool"} {
+		help := invoke("--debug", name, "run", "--help")
+		require.Contains(t, help, "bktest scheduler run")
+		require.NotContains(t, help, "bktest pool")
+	}
+	for _, flag := range []string{"--help", "--generate-shell-completion"} {
+		output := invoke(flag)
+		require.Contains(t, output, "scheduler")
+		require.NotRegexp(t, `\bpool\b`, output)
+	}
+}
 
 func TestPoolPlanCLIRejectsExistingID(t *testing.T) {
 	for _, override := range []bool{false, true} {
@@ -27,15 +56,15 @@ func TestPoolPlanCLIRejectsExistingID(t *testing.T) {
 				wantID = "flag-pool"
 			}
 			// Rebuild flags so parse state cannot leak between invocations.
-			planCmd := *poolCommand.Commands[0]
+			planCmd := *schedulerCommand.Commands[0]
 			planCmd.Flags = poolPlanCommandFlags()
 			planCmd.MutuallyExclusiveFlags = []cli.MutuallyExclusiveFlags{{Required: true, Flags: [][]cli.Flag{{freshFlag(jsonFlag)}, {freshFlag(pipelineUploadFlag)}}}}
-			cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "pool", Commands: []*cli.Command{&planCmd}}}}
-			args := []string{"bktec", "pool", "plan", "--json"}
+			cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "scheduler", Commands: []*cli.Command{&planCmd}}}}
+			args := []string{"bktec", "scheduler", "plan", "--json"}
 			if override {
 				args = append(args, "--pool-id", "flag-pool")
 			}
-			require.ErrorContains(t, cmd.Run(context.Background(), args), "pool run; omit it to plan a pool")
+			require.ErrorContains(t, cmd.Run(context.Background(), args), "scheduler run; omit it to plan a pool")
 			require.Equal(t, wantID, cfg.PoolID)
 			require.Equal(t, "ordinary-api-token", cfg.AccessToken, "pool ID is rejected before authentication")
 		})
@@ -47,11 +76,11 @@ func TestPoolPlanCLILeaseOptions(t *testing.T) {
 	t.Cleanup(func() { cfg = config.New() })
 	t.Setenv("BUILDKITE_TEST_ENGINE_POOL_LEASE_COST", "duration_p90_ms=50000")
 	t.Setenv("BUILDKITE_TEST_ENGINE_POOL_LEASE_MAX_ATTEMPTS", "70")
-	planCmd := *poolCommand.Commands[0]
+	planCmd := *schedulerCommand.Commands[0]
 	planCmd.Flags = poolPlanCommandFlags()
 	planCmd.MutuallyExclusiveFlags = []cli.MutuallyExclusiveFlags{{Required: true, Flags: [][]cli.Flag{{freshFlag(jsonFlag)}, {freshFlag(pipelineUploadFlag)}}}}
-	cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "pool", Commands: []*cli.Command{&planCmd}}}}
-	err := cmd.Run(context.Background(), []string{"bktec", "pool", "plan", "--json", "--pool-lease-max-attempts", "25"})
+	cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "scheduler", Commands: []*cli.Command{&planCmd}}}}
+	err := cmd.Run(context.Background(), []string{"bktec", "scheduler", "plan", "--json", "--pool-lease-max-attempts", "25"})
 	require.Error(t, err, "missing authentication/build context stops before planning")
 	require.Equal(t, "duration_p90_ms=50000", cfg.PoolLeaseCost, "environment supplies the lease cost")
 	require.Equal(t, 25, cfg.PoolLeaseMaxAttempts, "the flag overrides the environment")
@@ -101,15 +130,15 @@ func TestPoolPlanCLIBindsPoolRetries(t *testing.T) {
 			cfg = config.New()
 			t.Cleanup(func() { cfg = config.New() })
 			t.Setenv("BUILDKITE_TEST_ENGINE_POOL_RETRY_COUNT", "3")
-			command := *poolCommand.Commands[0]
+			command := *schedulerCommand.Commands[0]
 			command.Flags = poolPlanCommandFlags()
 			command.MutuallyExclusiveFlags = nil
 			command.Action = func(_ context.Context, _ *cli.Command) error {
 				require.Equal(t, tc.want, cfg.PoolRetryCount)
 				return nil
 			}
-			root := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "pool", Commands: []*cli.Command{&command}}}}
-			require.NoError(t, root.Run(context.Background(), append([]string{"bktec", "pool", "plan"}, tc.args...)))
+			root := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "scheduler", Commands: []*cli.Command{&command}}}}
+			require.NoError(t, root.Run(context.Background(), append([]string{"bktec", "scheduler", "plan"}, tc.args...)))
 		})
 	}
 }
@@ -119,7 +148,7 @@ func TestPoolPlanCLIBindsDynamicParallelism(t *testing.T) {
 	t.Cleanup(func() { cfg = config.New() })
 	t.Setenv("BUILDKITE_TEST_ENGINE_TARGET_TIME", "2m")
 	t.Setenv("BUILDKITE_TEST_ENGINE_MAX_PARALLELISM", "120")
-	command := *poolCommand.Commands[0]
+	command := *schedulerCommand.Commands[0]
 	command.Flags = poolPlanCommandFlags()
 	command.MutuallyExclusiveFlags = nil
 	command.Action = func(_ context.Context, _ *cli.Command) error {
@@ -127,8 +156,8 @@ func TestPoolPlanCLIBindsDynamicParallelism(t *testing.T) {
 		require.Equal(t, 80, cfg.MaxParallelism)
 		return nil
 	}
-	root := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "pool", Commands: []*cli.Command{&command}}}}
-	require.NoError(t, root.Run(context.Background(), []string{"bktec", "pool", "plan", "--target-time", "90s", "--max-parallelism", "80"}))
+	root := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "scheduler", Commands: []*cli.Command{&command}}}}
+	require.NoError(t, root.Run(context.Background(), []string{"bktec", "scheduler", "plan", "--target-time", "90s", "--max-parallelism", "80"}))
 }
 
 func TestPoolPlanCLIAuthentication(t *testing.T) {
@@ -190,17 +219,17 @@ func TestPoolPlanCLIAuthentication(t *testing.T) {
 			t.Setenv("BUILDKITE_PIPELINE_SLUG", "pipeline")
 			t.Setenv("BUILDKITE_TEST_ENGINE_POOL_KEY", "shared")
 			t.Setenv("BUILDKITE_TEST_ENGINE_POOL_ID", "")
-			planCmd := *poolCommand.Commands[0]
+			planCmd := *schedulerCommand.Commands[0]
 			planCmd.Flags = poolPlanCommandFlags()
 			planCmd.MutuallyExclusiveFlags = []cli.MutuallyExclusiveFlags{{Required: true, Flags: [][]cli.Flag{{freshFlag(jsonFlag)}, {freshFlag(pipelineUploadFlag)}}}}
-			cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "pool", Commands: []*cli.Command{&planCmd}}}}
-			args := append([]string{"bktec", "pool", "plan", "--json", "--files", list, "--buildkite-agent-command", agent}, tc.args...)
+			cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "scheduler", Commands: []*cli.Command{&planCmd}}}}
+			args := append([]string{"bktec", "scheduler", "plan", "--json", "--files", list, "--buildkite-agent-command", agent}, tc.args...)
 			require.NoError(t, cmd.Run(context.Background(), args))
 			select {
 			case got := <-requests:
 				require.Equal(t, "Bearer "+tc.wantToken, got)
 			default:
-				t.Fatal("pool plan did not send a Scheduler request")
+				t.Fatal("scheduler plan did not send a Scheduler request")
 			}
 			require.Len(t, analytics, 1, "planning still uses the shared API to filter tests")
 		})

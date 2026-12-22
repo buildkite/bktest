@@ -22,7 +22,7 @@ type Config struct {
 	LocationPrefix         string
 	TagFilters             string
 	SelectorListPath       string
-	// PersistentRunner is set by `bktest pool run -- <runner>`, where a
+	// PersistentRunner is set by `bktest scheduler run -- <runner>`, where a
 	// persistent runner process runs the tests instead of the test command.
 	PersistentRunner bool
 }

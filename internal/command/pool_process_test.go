@@ -947,8 +947,8 @@ func TestPoolExecFallsBackToStaticSplitWhenSchedulerUnavailable(t *testing.T) {
 	}{
 		{"planning failure", "existing", `{"id":"existing","state":"errored","error":{"message":"timing calculation failed"}}`, "Error Plan: Test Scheduler failed to plan test pool existing: timing calculation failed", false},
 		{"planning deadline", "existing", `{"id":"existing","state":"planning"}`, "Timeout: Test Scheduler did not finish planning the test pool within 300ms", false},
-		// pool plan already fell back, so the worker doesn't contact Test Scheduler.
-		{"pool plan fell back", "", "", "Pool Plan Fallback: bktec pool plan did not create a test pool", true},
+		// scheduler plan already fell back, so the worker doesn't contact Test Scheduler.
+		{"scheduler plan fell back", "", "", "Pool Plan Fallback: bktec scheduler plan did not create a test pool", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			leaseRequests := 0
@@ -1127,7 +1127,7 @@ func TestPoolExecExitStatusDistinguishesFailedAttemptsAndRunnerErrors(t *testing
 }
 
 // A runner that never connects mustn't hold a lease that other workers could
-// run, so pool exec only requests leases after the runner's handshake.
+// run, so scheduler exec only requests leases after the runner's handshake.
 func TestPoolExecRequestsNoLeaseBeforeRunnerConnects(t *testing.T) {
 	acquired := make(chan struct{}, 1)
 	f := &fakePoolScheduler{acquire: func(context.Context) (api.LeaseResponse, error) {

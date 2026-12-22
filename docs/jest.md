@@ -130,15 +130,15 @@ Note that this will cause Jest to parse all test files on every retry, which may
 > Make sure to append `--testNamePattern '{{testNamePattern}}' --json --testLocationInResults --outputFile {{resultPath}}` in your custom retry command.
 
 ## Run tests from a Test Scheduler pool
-To run Jest tests from a Test Scheduler pool, use [`bktec pool run`](./pool-run.md). It uses the test command and result path configured above, and runs Jest once for each lease.
+To run Jest tests from a Test Scheduler pool, use [`bktest scheduler run`](./pool-run.md). It uses the test command and result path configured above, and runs Jest once for each lease.
 
-Create the pool first with [`bktec pool plan`](./pool-run.md#create-the-pool-with-bktec-pool-plan), and pass its ID to `pool run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
+Create the pool first with [`bktest scheduler plan`](./pool-run.md#create-the-pool-with-bktest-scheduler-plan), and pass its ID to `scheduler run` with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`.
 
 ```sh
 export BUILDKITE_TEST_ENGINE_TEST_RUNNER=jest
 export BUILDKITE_TEST_ENGINE_RESULT_PATH=tmp/jest-result.json
 
-bktec pool run --suite-slug my-suite --local-retry-count 1
+bktest scheduler run --suite-slug my-suite --local-retry-count 1
 ```
 
 For each lease, bktec runs the test command with the lease's test files. The command must write Jest's JSON report to `{{resultPath}}`.

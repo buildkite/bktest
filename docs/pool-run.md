@@ -1,6 +1,6 @@
-# `bktec pool run`
+# `bktest scheduler run`
 
-`bktec pool run` runs tests from a Test Scheduler pool. It runs a worker's
+`bktest scheduler run` runs tests from a Test Scheduler pool. It runs a worker's
 leases in one of two ways:
 
 - **In one persistent runner**, when you pass the runner command after `--`.
@@ -11,61 +11,61 @@ leases in one of two ways:
   after `--`. bktec runs the test command configured like `bktec run` for each
   lease and each local retry round. Jest, Playwright, pytest, and Vitest support this.
 
-Both ways lease from a pool that `bktec pool plan` created, and share the same
+Both ways lease from a pool that `bktest scheduler plan` created, and share the same
 authentication, local and pool retries, muting, lease prefetching and fallback
 when Test Scheduler is unavailable.
 
 > [!NOTE]
-> `bktec pool run` replaces `bktec pool exec` and `bktec pool consume`, which
-> still work but are deprecated. Replace `pool exec -- <runner>` with
-> `pool run -- <runner>`, and `pool consume` with `pool run`.
+> `bktest scheduler run` replaces `bktest scheduler exec` and `bktest scheduler consume`, which
+> still work but are deprecated. Replace `scheduler exec -- <runner>` with
+> `scheduler run -- <runner>`, and `scheduler consume` with `scheduler run`.
 
-## Create the pool with `bktec pool plan`
+## Create the pool with `bktest scheduler plan`
 
-`pool run` requires the ID of a pool, given with `--pool-id` or
+`scheduler run` requires the ID of a pool, given with `--pool-id` or
 `BUILDKITE_TEST_ENGINE_POOL_ID`. Workers don't create pools, so create the pool
-once with `bktec pool plan` in a step before the workers, then pass its ID to
-them. Without a pool ID, `pool run` fails and asks you to run `pool plan` first.
+once with `bktest scheduler plan` in a step before the workers, then pass its ID to
+them. Without a pool ID, `scheduler run` fails and asks you to run `scheduler plan` first.
 
-`pool plan` discovers the tests, so run it with the same test runner options,
+`scheduler plan` discovers the tests, so run it with the same test runner options,
 such as `--test-runner`, `--test-file-pattern`, `--files` or
 `--location-prefix`. For example, a planning step uploads the workers with
 `--pipeline-upload`:
 
 ```shell
-bktec pool plan \
+bktest scheduler plan \
   --suite-slug my-suite \
   --test-runner rspec \
   --pipeline-upload pool-workers.yml
 ```
 
 `pool-workers.yml` can use `BUILDKITE_TEST_ENGINE_POOL_ID` and
-`BUILDKITE_TEST_ENGINE_POOL_FALLBACK`, which `pool plan` sets when it uploads
+`BUILDKITE_TEST_ENGINE_POOL_FALLBACK`, which `scheduler plan` sets when it uploads
 the template. Pass both to the workers, so they still run their tests if
-`pool plan` [falls back](#fallback-when-test-scheduler-is-unavailable):
+`scheduler plan` [falls back](#fallback-when-test-scheduler-is-unavailable):
 
 ```yaml
 steps:
   - label: "RSpec"
     parallelism: 10
-    command: bktec pool run --suite-slug my-suite --test-runner rspec -- bundle exec buildkite-rspec
+    command: bktest scheduler run --suite-slug my-suite --test-runner rspec -- bundle exec buildkite-rspec
     env:
       BUILDKITE_TEST_ENGINE_POOL_ID: "$BUILDKITE_TEST_ENGINE_POOL_ID"
       BUILDKITE_TEST_ENGINE_POOL_FALLBACK: "$BUILDKITE_TEST_ENGINE_POOL_FALLBACK"
 ```
 
-With `--json` instead, `pool plan` prints these variables as a JSON object,
+With `--json` instead, `scheduler plan` prints these variables as a JSON object,
 such as `{"BUILDKITE_TEST_ENGINE_POOL_ID":"..."}`, for your own pipeline
 generator.
 
-By default, `pool plan` uses `BUILDKITE_STEP_ID` as the pool key, so running it
+By default, `scheduler plan` uses `BUILDKITE_STEP_ID` as the pool key, so running it
 again in the same step, such as after a retry, reuses the same pool. Set
 `--pool-key` when one step plans several pools.
 
 ### Use the dedicated Test Scheduler endpoint
 
 To opt in, set `BUILDKITE_TEST_SCHEDULER_BASE_URL=https://test-scheduler.api.buildkite.com`
-for both `pool plan` and the worker steps, or pass
+for both `scheduler plan` and the worker steps, or pass
 `--scheduler-base-url https://test-scheduler.api.buildkite.com` to each command.
 If your network restricts outbound HTTPS, allow this hostname in addition to
 the existing Test Engine hosts. Analytics and uploads use their existing URLs,
@@ -79,17 +79,17 @@ requests use the Buildkite API base URL as before.
 A persistent runner comes from your test runner's Buildkite test collector.
 Each runner's guide describes its persistent runner and how to configure it:
 
-- [RSpec](./rspec.md#run-tests-in-one-rspec-process-with-bktec-pool-run) runs
+- [RSpec](./rspec.md#run-tests-in-one-rspec-process-with-bktest-scheduler-run) runs
   with the [`buildkite-rspec`](https://github.com/buildkite/bktest/tree/main/test-collector-ruby)
   persistent runner from Test Collector Ruby.
-- [pytest](./pytest.md#run-tests-in-one-pytest-process-with-bktec-pool-run)
+- [pytest](./pytest.md#run-tests-in-one-pytest-process-with-bktest-scheduler-run)
   runs with the [`buildkite-pytest`](https://github.com/buildkite/bktest/tree/main/test-collector-python)
   persistent runner from `buildkite-test-collector`.
 
 Pass the persistent runner command after `--`. For example, an RSpec worker:
 
 ```shell
-bktec pool run \
+bktest scheduler run \
   --pool-id "$BUILDKITE_TEST_ENGINE_POOL_ID" \
   --suite-slug my-suite \
   --test-runner rspec \
@@ -107,13 +107,13 @@ normal bktec result upload.
 ## Run a new test command for each lease
 
 Configure your test runner like you would for `bktec run`, then run
-`pool run` without a command after `--`:
+`scheduler run` without a command after `--`:
 
 ```shell
 export BUILDKITE_TEST_ENGINE_TEST_RUNNER=jest
 export BUILDKITE_TEST_ENGINE_RESULT_PATH=tmp/jest-result.json
 
-bktec pool run --suite-slug my-suite --local-retry-count 1
+bktest scheduler run --suite-slug my-suite --local-retry-count 1
 ```
 
 For each lease, bktec runs the test command with the lease's tests in place of
@@ -155,15 +155,15 @@ don't exit within 90 seconds, bktec kills them.
 `BUILDKITE_TEST_ENGINE_RETRY_COUNT` and the muted-test retry options of
 `bktec run` don't apply; muted failures are not retried.
 
-## Size workers with `bktec pool plan`
+## Size workers with `bktest scheduler plan`
 
 Pass `--max-parallelism` (env: `BUILDKITE_TEST_ENGINE_MAX_PARALLELISM`), and
 optionally `--target-time` (env: `BUILDKITE_TEST_ENGINE_TARGET_TIME`), to have
-`bktec pool plan` request recommended parallelism. `--target-time` requires
+`bktest scheduler plan` request recommended parallelism. `--target-time` requires
 `--max-parallelism`.
 
 ```shell
-bktec pool plan \
+bktest scheduler plan \
   --suite-slug my-suite \
   --test-runner rspec \
   --target-time 2m \
@@ -171,29 +171,29 @@ bktec pool plan \
   --pipeline-upload pool-workers.yml
 ```
 
-With these options, `pool plan` waits for Test Scheduler to finish planning,
+With these options, `scheduler plan` waits for Test Scheduler to finish planning,
 for up to 130 seconds. It then exports `BUILDKITE_TEST_ENGINE_PARALLELISM` alongside
 `BUILDKITE_TEST_ENGINE_POOL_ID`, either in `--json` output or in the
 environment of `--pipeline-upload`. A completed empty plan exports `0`.
 
 If Test Scheduler is unavailable, planning fails, or planning doesn't finish in
-time, `pool plan` falls back like
+time, `scheduler plan` falls back like
 `bktec plan`; see [Fallback when Test Scheduler is unavailable](#fallback-when-test-scheduler-is-unavailable).
 If a ready pool does not
-include recommended parallelism, `pool plan` prints a warning and exports the
+include recommended parallelism, `scheduler plan` prints a warning and exports the
 `--max-parallelism` value instead, like the local fallback used by `bktec plan`.
 Workers lease from the shared pool as they start, so the fallback can spread
 tests across up to `--max-parallelism` jobs and use more agents than
 recommended parallelism would. Workers that start after the pool is consumed
 exit without running tests.
 
-Without `--max-parallelism`, `pool plan` returns as soon as the pool is created
+Without `--max-parallelism`, `scheduler plan` returns as soon as the pool is created
 and exports only `BUILDKITE_TEST_ENGINE_POOL_ID`. Workers then wait for planning
 to finish before they lease.
 
 ## Options
 
-`pool plan` takes these options, which apply when it creates the pool:
+`scheduler plan` takes these options, which apply when it creates the pool:
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -201,15 +201,15 @@ to finish before they lease.
 | `--pool-lease-cost` | unset | Requested cost budget for each lease as `<dimension>=<budget>`; unset uses the Scheduler default. |
 | `--pool-lease-max-attempts` | `0` | Requested maximum attempts per lease; `0` uses the Scheduler default. |
 | `--pool-retry-count` | `0` | Retry failed or errored entries through the Scheduler, rerunning the whole entry. |
-| `--runner-count` | `1` | pytest only: size jobs with `--max-parallelism` for this many runners per `pool run` job; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
+| `--runner-count` | `1` | pytest only: size jobs with `--max-parallelism` for this many runners per `scheduler run` job; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 
-`pool run` takes these options:
+`scheduler run` takes these options:
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--pool-id` | required | The ID of the pool created by `bktec pool plan`. |
+| `--pool-id` | required | The ID of the pool created by `bktest scheduler plan`. |
 | `--pool-lease-ttl-seconds` | `180` | Seconds a lease stays active without a successful heartbeat (1–600). See [Choose a lease lifetime](#choose-a-lease-lifetime). |
-| `--pool-fallback` | `false` | Run this job's share of a local split instead of leasing. `pool plan` sets `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true` when it falls back. |
+| `--pool-fallback` | `false` | Run this job's share of a local split instead of leasing. `scheduler plan` sets `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true` when it falls back. |
 | `--local-retry-count` | `0` | Retry failed, unmuted tests locally before reporting the Scheduler attempt. |
 | `--runner-count` | `1` | pytest persistent runner only: start this many runners in the job, each leasing its own tests; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 | `--runner-startup-timeout` | `1m` | Persistent runner only: wait for the runner to become ready. |
@@ -217,7 +217,7 @@ to finish before they lease.
 | `--runner-max-result-mib` | `128` | Persistent runner only: the largest batch report the runner may submit, in MiB. A larger report errors the run with its batch ID and size. bktest holds about three to four times the report's size in memory while reading it. Also `BUILDKITE_TEST_ENGINE_RUNNER_MAX_RESULT_MIB`. |
 | `--runner-shutdown-timeout` | `1m30s` | Persistent runner only: allow the runner to exit and flush the test collector. |
 
-Without a persistent runner, `pool run` also accepts the test runner and upload
+Without a persistent runner, `scheduler run` also accepts the test runner and upload
 options of `bktec run`, such as `--test-command`, `--retry-command`,
 `--result-path`, `--upload-results` and `--tag`.
 
@@ -227,7 +227,7 @@ supports `duration_p50_ms` and `duration_p90_ms`, the sum of the leased tests'
 median or p90 durations in milliseconds:
 
 ```shell
-bktec pool plan --pool-lease-cost duration_p90_ms=120000 --suite-slug my-suite --test-runner rspec --json
+bktest scheduler plan --pool-lease-cost duration_p90_ms=120000 --suite-slug my-suite --test-runner rspec --json
 ```
 
 The deprecated `--pool-lease-duration-ms <ms>` (env:
@@ -253,7 +253,7 @@ env:
   BUILDKITE_TEST_ENGINE_POOL_LEASE_TTL_SECONDS: "600"
 ```
 
-Alternatively, add `--pool-lease-ttl-seconds 600` to `bktest pool run` before
+Alternatively, add `--pool-lease-ttl-seconds 600` to `bktest scheduler run` before
 any `--` separator. The flag overrides the environment variable. Both accept
 whole seconds from 1 to 600. Values below 180 cause more frequent heartbeats.
 
@@ -267,11 +267,11 @@ Test Scheduler. With `--no-oidc`, it must remain valid for the entire command.
 ## Retries and results
 
 Set `--pool-retry-count N` (env: `BUILDKITE_TEST_ENGINE_POOL_RETRY_COUNT`)
-on `pool plan` to allow up to N additional Scheduler attempts per entry. It
+on `scheduler plan` to allow up to N additional Scheduler attempts per entry. It
 defaults to `0` (no pool retries):
 
 ```shell
-bktec pool plan --suite-slug my-suite --test-runner rspec --pool-retry-count 1 --json
+bktest scheduler plan --suite-slug my-suite --test-runner rspec --pool-retry-count 1 --json
 ```
 
 Each pool retry reruns the whole entry (usually a file), including tests that
@@ -289,7 +289,7 @@ do not create additional Scheduler attempts. Muted failures are not retried.
 Local retries reset for each Scheduler attempt: with `--pool-retry-count 2`
 and `--local-retry-count 2`, an always-failing test can run up to nine times.
 
-After running tests, `pool run` checks whether this job contributed a
+After running tests, `scheduler run` checks whether this job contributed a
 failed or errored attempt to a terminal test failure. Original Buildkite jobs
 (`BUILDKITE_RETRY_COUNT=0`) skip this check when no failed or errored attempts
 remain after local retries. Retried Buildkite jobs still check for terminal
@@ -332,7 +332,7 @@ worker can acquire those attempts without waiting for the lease to expire.
 
 ## Fallback when Test Scheduler is unavailable
 
-Like `bktec run` and `bktec plan`, the pool commands fall back to a local split
+Like `bktec run` and `bktec plan`, the scheduler commands fall back to a local split
 when Test Scheduler can't plan the pool. This applies when its requests keep
 failing with network errors, `429` or `5xx` responses until retries run out,
 when the pool's planning fails, or when the pool isn't ready to lease within
@@ -340,11 +340,11 @@ when the pool's planning fails, or when the pool isn't ready to lease within
 minutes to give up on planning, so bktec doesn't wait that long. Rejected
 requests (`4xx`) still fail the command.
 
-- `pool plan` warns and exports an empty `BUILDKITE_TEST_ENGINE_POOL_ID`,
+- `scheduler plan` warns and exports an empty `BUILDKITE_TEST_ENGINE_POOL_ID`,
   `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true`, and
   `BUILDKITE_TEST_ENGINE_PARALLELISM` set to `--max-parallelism`, or to
   `BUILDKITE_PARALLEL_JOB_COUNT` (default 1) when that is unset.
-- `pool run` warns and runs its share of the locally discovered tests, split
+- `scheduler run` warns and runs its share of the locally discovered tests, split
   round-robin by `BUILDKITE_PARALLEL_JOB` across `BUILDKITE_PARALLEL_JOB_COUNT`
   jobs. It does this when `BUILDKITE_TEST_ENGINE_POOL_FALLBACK` is `true`,
   without contacting Test Scheduler, or when it can't fetch its pool. Tests still run the same way and `--local-retry-count` still applies,
@@ -371,7 +371,7 @@ requests the next lease while it reports the current one.
 ## Troubleshooting
 
 The job log shows each lease as it is acquired, completed or released. Use
-`bktec --debug pool run ...` to also show pool state, lease renewals and
+`bktest --debug scheduler run ...` to also show pool state, lease renewals and
 prefetch timing, batches, and local retry rounds.
 
 If the persistent runner does not start, check that:

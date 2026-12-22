@@ -18,7 +18,7 @@ import (
 )
 
 // poolCommandStopTimeout is how long a test command has to exit after SIGINT
-// before it is killed, like pool exec's default runner shutdown timeout.
+// before it is killed, like scheduler exec's default runner shutdown timeout.
 var poolCommandStopTimeout = 90 * time.Second
 
 // PoolConsume works like PoolExec, but runs a new test runner command for each

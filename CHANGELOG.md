@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Use `bktest scheduler plan` and `bktest scheduler run` for [Buildkite Test Scheduler](./docs/pool-run.md). Existing pipelines continue to work.
 - Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders.
 
 ## 3.10.0 - 2026-12-17

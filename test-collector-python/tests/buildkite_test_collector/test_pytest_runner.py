@@ -429,7 +429,7 @@ def test_rejects_distributing_tests_with_xdist(harness, args):
     output, _ = process.communicate(timeout=60)
 
     assert process.returncode == pytest.ExitCode.USAGE_ERROR, output
-    assert "bktest pool run --runner-count" in output
+    assert "bktest scheduler run --runner-count" in output
     assert host.requests == []
 
 

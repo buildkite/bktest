@@ -158,7 +158,7 @@ type Report struct {
 	}
 }
 
-// ParseBatchReport handles the report of one Jest command run by bktec pool
+// ParseBatchReport handles the report of one Jest command run by bktest scheduler
 // consume. Unlike InterpretAttempt, it validates the report and maps
 // assertions to test cases for lease matching and retries.
 func (handler) ParseBatchReport(request runnerplugin.ParseBatchReportRequest) (runnerplugin.ParseBatchReportResponse, error) {
