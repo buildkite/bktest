@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -116,17 +117,22 @@ func TestFingerprintGlobsWithUnreadableEntries(t *testing.T) {
 	}
 	assert.Equal(t, clean, FingerprintDependencies(root, keys))
 
+	t.Run("symlink cycle", func(t *testing.T) {
+		require.NoError(t, os.Symlink("loop", "loop"))
+		t.Cleanup(func() { require.NoError(t, os.Remove("loop")) })
+		assert.Equal(t, map[string]string{scoped: clean[scoped]}, FingerprintDependencies(root, keys))
+	})
+
 	t.Run("unreadable directory", func(t *testing.T) {
 		require.NoError(t, os.MkdirAll(name+"/__mocks__", 0755))
 		require.NoError(t, os.WriteFile(name+"/__mocks__/foo.ts", nil, 0644))
-		require.NoError(t, os.Chmod(name, 0))
-		t.Cleanup(func() { require.NoError(t, os.Chmod(name, 0755)) })
-		if _, err := os.ReadDir(name); !os.IsPermission(err) {
-			t.Skipf("cannot deny directory access: %v", err)
-		}
-		assert.Equal(t, want, FingerprintDependencies(root, keys))
-		assert.Empty(t, FingerprintDependencies(root, []string{"glob:blocked.ts/**/*.ts"}))
-		require.NoError(t, os.Chmod(name, 0755))
+		s := newSnapshot(root)
+		defer s.close()
+		s.glob("unused")
+		s.globFS.dirs[name] = globDirectory{err: fs.ErrPermission}
+		assert.Equal(t, want, s.values(keys))
+		assert.Empty(t, s.values([]string{"glob:blocked.ts/**/*.ts"}))
+
 		after := FingerprintDependencies(root, keys)
 		assert.NotEqual(t, want[mocks], after[mocks])
 		assert.Equal(t, want[scoped], after[scoped])

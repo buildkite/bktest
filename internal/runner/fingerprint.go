@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"unicode/utf8"
 
 	"drjosh.dev/zzglob"
@@ -234,7 +235,8 @@ func (s *snapshot) walkGlob(p *zzglob.Pattern) ([]string, error) {
 			// A missing search root has no matches.
 			return nil
 		}
-		if err != nil && (path == root || entry == nil) {
+		// Continuing after a symlink loop can walk the same tree exponentially many times.
+		if err != nil && (path == root || entry == nil || errors.Is(err, syscall.ELOOP)) {
 			return err
 		}
 		// A literal pattern prefix can start the walk inside an excluded tree.
