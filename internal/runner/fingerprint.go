@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,8 @@ import (
 
 	"drjosh.dev/zzglob"
 )
+
+var globalEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // FingerprintDependencies evaluates repository-relative keys for a new build.
 // Missing answers must count as changed, never as matching an absent file.
@@ -82,14 +85,16 @@ func (s *snapshot) fingerprint(key string) string {
 	kind, name, ok := strings.Cut(key, ":")
 	if kind == "env" && ok {
 		// Planning keys come from the server; only hash names the job opted into.
-		if !slices.Contains(s.globalEnv, name) || strings.ContainsAny(name, "=\x00") {
+		if !slices.Contains(s.globalEnv, name) || !globalEnvName.MatchString(name) {
 			return ""
 		}
 		value, set := os.LookupEnv(name)
 		if !set {
 			return "absent"
 		}
-		return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
+		digest := sha256.Sum256([]byte(value))
+		// Keep the width of other fingerprints for the server's insert-size estimate.
+		return fmt.Sprintf("%x", digest[:sha1.Size])
 	}
 	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
 		return ""
@@ -133,6 +138,20 @@ func (s *snapshot) fingerprint(key string) string {
 	case "glob":
 		id, _ := s.glob(name)
 		return id
+	case "glob-content":
+		id, matches := s.glob(name)
+		if id == "" {
+			return ""
+		}
+		var listing strings.Builder
+		for _, match := range matches {
+			id := s.lookup("file:" + match)
+			if id == "" {
+				return ""
+			}
+			fmt.Fprintf(&listing, "%s\x00%s\n", match, id)
+		}
+		return gitBlobID(strings.NewReader(listing.String()), int64(listing.Len()))
 	default:
 		return ""
 	}
@@ -176,9 +195,6 @@ func (g *globFilesystem) ReadDir(name string) ([]fs.DirEntry, error) {
 
 // Return the matches too so global config files can be hashed without a second walk.
 func (s *snapshot) glob(pattern string) (string, []string) {
-	if !fs.ValidPath(pattern) || strings.ContainsRune(pattern, 0) {
-		return "", nil
-	}
 	// The recorder uses forward slashes and backslash escapes on every OS.
 	p, err := zzglob.Parse(pattern, zzglob.ExpandTilde(false), zzglob.WithSwapSlashes(false), zzglob.AllowEscaping(true))
 	if err != nil {

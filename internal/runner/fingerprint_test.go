@@ -157,18 +157,18 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	require.Empty(t, b.IncompleteReasons())
 	require.Equal(t, a.Fingerprints, b.Fingerprints)
 	before := a.Fingerprints
-	for _, key := range []string{"file:yarn.lock", "file:packages/[app]/package.json", "file:packages/[app]/jest.config.ts", "file:packages/[app]/.babelrc"} {
+	for _, key := range []string{"file:yarn.lock", "file:packages/[app]/package.json", "file:packages/[app]/.babelrc"} {
 		assert.Equal(t, emptyBlob, before[key], key)
 	}
 	assert.Equal(t, "absent", before["file:pnpm-lock.yaml"])
 	assert.Equal(t, emptyBlob, before["glob:babel.config.*"])
-	const jestGlob = "glob:**/jest.config.*"
+	const jestGlob = "glob-content:**/jest.config.*"
 	require.NotEmpty(t, before[jestGlob])
 	keys := slices.Collect(maps.Keys(before))
 	assert.Equal(t, before, FingerprintDependencies(root, keys))
 
 	require.NoError(t, os.Mkdir("src", 0755))
-	for _, name := range []string{".babelrc", ".babelignore", "jest.config.base.js", "tsconfig.test.json"} {
+	for _, name := range []string{".babelrc", ".babelignore"} {
 		file := "src/" + name
 		require.NoError(t, os.WriteFile(file, nil, 0600))
 		assert.NotEqual(t, before, FingerprintDependencies(root, keys), file)
@@ -179,6 +179,19 @@ func TestFingerprintJestGlobals(t *testing.T) {
 		require.NoError(t, os.WriteFile(file, []byte("changed"), 0600))
 		assert.NotEqual(t, updated.Fingerprints, FingerprintDependencies(root, slices.Collect(maps.Keys(updated.Fingerprints))))
 		require.NoError(t, os.Remove(file))
+	}
+	for file, key := range map[string]string{
+		"src/jest.config.base.js": jestGlob,
+		"src/tsconfig.test.json":  "glob-content:**/tsconfig*.json",
+	} {
+		require.NoError(t, os.WriteFile(file, nil, 0600))
+		added := FingerprintDependencies(root, keys)
+		assert.NotEqual(t, before[key], added[key], file)
+		assert.Equal(t, added, r.FingerprintJestDependencies(root)["b"].Fingerprints)
+		require.NoError(t, os.WriteFile(file, []byte("changed"), 0600))
+		assert.NotEqual(t, added[key], FingerprintDependencies(root, keys)[key], file)
+		require.NoError(t, os.Remove(file))
+		assert.Equal(t, before[key], FingerprintDependencies(root, keys)[key], file)
 	}
 
 	const ignore = "file:packages/[app]/.babelignore"
@@ -194,8 +207,7 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(root, "yarn.lock")))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "babel.config.cjs"), nil, 0600))
 	after := FingerprintDependencies(root, keys)
-	assert.Equal(t, before[jestGlob], after[jestGlob])
-	assert.NotEqual(t, emptyBlob, after["file:packages/[app]/jest.config.ts"])
+	assert.NotEqual(t, before[jestGlob], after[jestGlob])
 	assert.Equal(t, "absent", after["file:yarn.lock"])
 	assert.NotEqual(t, emptyBlob, after["glob:babel.config.*"])
 	assert.Equal(t, emptyBlob, r.FingerprintJestDependencies(root)["b"].Fingerprints["file:babel.config.cjs"])
@@ -210,7 +222,7 @@ func TestFingerprintJestGlobals(t *testing.T) {
 func TestFingerprintJestExtraGlobals(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES", ".env.test\nconfigs/**/*.{json,js}\n")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES", "./.env.test\nconfigs/**/*.{json,js}\nnode_modules/fixture/input.txt\n")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TZ TEST_MODE")
 	t.Setenv("TZ", "UTC")
 	t.Setenv("TEST_MODE", "")
@@ -219,6 +231,8 @@ func TestFingerprintJestExtraGlobals(t *testing.T) {
 	require.NoError(t, os.WriteFile(".env.test", []byte("abc"), 0600))
 	require.NoError(t, os.MkdirAll("configs/nested", 0755))
 	require.NoError(t, os.WriteFile("configs/nested/relay.json", nil, 0600))
+	require.NoError(t, os.MkdirAll("node_modules/fixture", 0755))
+	require.NoError(t, os.WriteFile("node_modules/fixture/input.txt", nil, 0600))
 	r := RunResult{Dependencies: map[string]*DependencyReceipt{
 		"a": {Selector: "a", full: true},
 		"b": {Selector: "b", full: true},
@@ -229,8 +243,9 @@ func TestFingerprintJestExtraGlobals(t *testing.T) {
 	require.Empty(t, a.IncompleteReasons())
 	require.Equal(t, before, receipts["b"].Fingerprints)
 	assert.Equal(t, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f", before["file:.env.test"])
-	assert.Equal(t, emptyBlob, before["file:configs/nested/relay.json"])
-	assert.Regexp(t, `^[a-f0-9]{64}$`, before["env:TZ"])
+	assert.Equal(t, emptyBlob, before["file:node_modules/fixture/input.txt"])
+	assert.NotContains(t, before, "file:configs/nested/relay.json")
+	assert.Regexp(t, `^[a-f0-9]{40}$`, before["env:TZ"])
 	assert.Equal(t, "absent", before["env:TEST_MODE"])
 	assert.NotContains(t, before, "env:UNLISTED_TEST_INPUT")
 	keys := append(slices.Collect(maps.Keys(before)), "env:UNLISTED_TEST_INPUT")
@@ -239,15 +254,22 @@ func TestFingerprintJestExtraGlobals(t *testing.T) {
 	t.Setenv("TZ", "Australia/Brisbane")
 	t.Setenv("TEST_MODE", "")
 	require.NoError(t, os.Remove(".env.test"))
+	require.NoError(t, os.WriteFile("node_modules/fixture/input.txt", []byte("changed"), 0600))
+	require.NoError(t, os.WriteFile("configs/nested/relay.json", []byte("changed"), 0600))
+	const glob = "glob-content:configs/**/*.{json,js}"
+	edited := FingerprintDependencies(root, keys)
+	assert.NotEqual(t, before[glob], edited[glob])
 	require.NoError(t, os.WriteFile("configs/nested/another.js", nil, 0600))
 	after := FingerprintDependencies(root, keys)
 	assert.NotEqual(t, before["env:TZ"], after["env:TZ"])
-	assert.Regexp(t, `^[a-f0-9]{64}$`, after["env:TEST_MODE"])
+	assert.Regexp(t, `^[a-f0-9]{40}$`, after["env:TEST_MODE"])
 	assert.Equal(t, "absent", after["file:.env.test"])
-	assert.NotEqual(t, before["glob:.env.test"], after["glob:.env.test"])
-	assert.NotEqual(t, before["glob:configs/**/*.{json,js}"], after["glob:configs/**/*.{json,js}"])
-	assert.Equal(t, before["file:configs/nested/relay.json"], after["file:configs/nested/relay.json"])
+	assert.NotEqual(t, before["file:node_modules/fixture/input.txt"], after["file:node_modules/fixture/input.txt"])
+	assert.NotEqual(t, edited[glob], after[glob])
 
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TEST_MODE")
 	assert.NotContains(t, FingerprintDependencies(root, keys), "env:TZ")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TZ,TEST_MODE")
+	a = r.FingerprintJestDependencies(root)["a"]
+	assert.Equal(t, []string{"unreadable_dependency"}, a.IncompleteReasons())
 }

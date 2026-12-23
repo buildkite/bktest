@@ -3,6 +3,7 @@ package runner
 import (
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -58,17 +59,25 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if err != nil || !filepath.IsLocal(dir) {
 		dir = "."
 	}
-	keys := []string{"runtime:node"}
+	keys := []string{"runtime:node", "glob-content:**/jest.config.*", "glob-content:**/tsconfig*.json"}
+	var extra []string
 	for _, name := range s.globalEnv {
-		keys = append(keys, "env:"+name)
+		extra = append(extra, "env:"+name)
 	}
-	// Babel also resolves configuration relative to each transformed source file.
-	patterns := []string{"**/.babelrc*", "**/.babelignore", "**/jest.config.*", "**/tsconfig*.json"}
 	for line := range strings.SplitSeq(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES"), "\n") {
-		if pattern := strings.TrimSpace(line); pattern != "" {
-			patterns = append(patterns, pattern)
+		name := strings.TrimSpace(line)
+		if name == "" {
+			continue
+		}
+		name = strings.TrimPrefix(name, "./")
+		if globLiteral.MatchString(name) {
+			extra = append(extra, "glob-content:"+name)
+		} else {
+			extra = append(extra, "file:"+name)
 		}
 	}
+	// Babel also resolves configuration relative to each transformed source file.
+	patterns := []string{"**/.babelrc*", "**/.babelignore"}
 	files := []string{
 		"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
 		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc", ".babelignore",
@@ -83,7 +92,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 			break
 		}
 	}
-	for _, pattern := range uniqueInputs(patterns) {
+	for _, pattern := range patterns {
 		id, matches := s.glob(pattern)
 		s.cache["glob:"+pattern] = id
 		keys = append(keys, "glob:"+pattern)
@@ -91,8 +100,14 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 			keys = append(keys, "file:"+match)
 		}
 	}
-	keys = uniqueInputs(keys)
+	keys = uniqueInputs(append(keys, extra...))
 	values := s.values(keys)
+	for _, key := range extra {
+		if values[key] == "" {
+			fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV")
+			break
+		}
+	}
 	return values, len(values) == len(keys)
 }
 
