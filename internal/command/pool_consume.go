@@ -2,9 +2,7 @@ package command
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -36,8 +34,8 @@ func PoolConsume(ctx context.Context, cfg *config.Config, files string, retries 
 	uploads := api.NewClient(api.ClientConfig{ServerBaseURL: cfg.ServerBaseURL, UploadBaseURL: cfg.UploadBaseURL, OrganizationSlug: cfg.OrganizationSlug})
 	return poolWork(ctx, cfg, files, retries, func(ctx context.Context, source *poolSource) error {
 		return consumeBatches(ctx, source, func(ctx context.Context, batch runnerexec.Batch, retry bool) runnerexec.Result {
-			result := runPoolCommand(ctx, testRunner, batch, retry)
-			if ctx.Err() == nil {
+			result, wroteReport := runPoolCommand(ctx, testRunner, batch, retry)
+			if wroteReport && ctx.Err() == nil {
 				uploadResults(ctx, uploads, cfg, testRunner, retry)
 			}
 			return result
@@ -109,7 +107,7 @@ func consumeBatches(ctx context.Context, source *poolSource, run func(ctx contex
 // runPoolCommand runs one batch with the runner's test command, or its retry
 // command when the batch retries failed tests, and returns its result file as
 // the batch report. Failures without a usable report are errored results.
-func runPoolCommand(ctx context.Context, testRunner *runner.PluginRunner, batch runnerexec.Batch, retry bool) runnerexec.Result {
+func runPoolCommand(ctx context.Context, testRunner *runner.PluginRunner, batch runnerexec.Batch, retry bool) (result runnerexec.Result, wroteReport bool) {
 	format := testRunner.BatchReportFormat()
 	errored := func(message string, args ...any) runnerexec.Result {
 		fmt.Printf("Buildkite Test Engine Client: "+message+"\n", args...)
@@ -118,29 +116,27 @@ func runPoolCommand(ctx context.Context, testRunner *runner.PluginRunner, batch 
 	if retry {
 		fmt.Printf("+++ Buildkite Test Engine Client: ♻️ Retrying %d failed tests\n", len(batch.Tests))
 	}
-	// A command that fails before writing its report must not reuse the last one.
-	path := testRunner.ResultFilePath()
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errored("Failed to remove the previous %s report: %v", testRunner.Name(), err)
+	if err := testRunner.ClearResultFile(); err != nil {
+		return errored("%v", err), false
 	}
 	cmd, err := runner.BuildCommand(testRunner, batch.Tests, retry)
 	if err != nil {
-		return errored("%v", err)
+		return errored("%v", err), false
 	}
 	exitErr := runPoolProcess(ctx, cmd)
-	report, err := os.ReadFile(path)
+	report, err := os.ReadFile(testRunner.ResultFilePath())
 	if err != nil {
 		if exitErr != nil {
-			return errored("%s exited with %v without a report: %v", testRunner.Name(), exitErr, err)
+			return errored("%s exited with %v without a report: %v", testRunner.Name(), exitErr, err), false
 		}
-		return errored("%s did not write a report: %v", testRunner.Name(), err)
+		return errored("%s did not write a report: %v", testRunner.Name(), err), false
 	}
 	// An unreadable report errors the batch when its result is absorbed.
 	testRunner.RecordRetryNames(report)
 	if err := testRunner.CheckBatchExit(report, exitErr); err != nil {
-		return errored("%v", err)
+		return errored("%v", err), true
 	}
-	return runnerexec.Result{Status: "completed", ReportFormat: format, Report: report}
+	return runnerexec.Result{Status: "completed", ReportFormat: format, Report: report}, true
 }
 
 // runPoolProcess runs cmd with bktec's output streams. When ctx is cancelled,

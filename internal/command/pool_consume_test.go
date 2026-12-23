@@ -538,12 +538,13 @@ func TestRunPoolCommandRequiresUsableReport(t *testing.T) {
 	for _, tc := range []struct {
 		name, script string
 		wantStatus   string
+		wroteReport  bool
 	}{
-		{"report with failures", `printf '%s' '{"testResults":[{"name":"a.test.js","status":"failed","assertionResults":[{"status":"failed","title":"t","ancestorTitles":[]}]}]}' > "$2"; exit 1`, "completed"},
-		{"no report", `exit 0`, "errored"},
+		{"report with failures", `printf '%s' '{"testResults":[{"name":"a.test.js","status":"failed","assertionResults":[{"status":"failed","title":"t","ancestorTitles":[]}]}]}' > "$2"; exit 1`, "completed", true},
+		{"no report", `exit 0`, "errored", false},
 		// Like bktec run, Jest failing outside its tests, such as on a coverage
 		// threshold, fails even when every test passed.
-		{"non-zero exit without failures", `printf '%s' '{"testResults":[{"name":"a.test.js","status":"passed","assertionResults":[{"status":"passed","title":"t","ancestorTitles":[]}]}]}' > "$2"; exit 1`, "errored"},
+		{"non-zero exit without failures", `printf '%s' '{"testResults":[{"name":"a.test.js","status":"passed","assertionResults":[{"status":"passed","title":"t","ancestorTitles":[]}]}]}' > "$2"; exit 1`, "errored", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resultPath := filepath.Join(t.TempDir(), "jest.json")
@@ -556,8 +557,12 @@ func TestRunPoolCommandRequiresUsableReport(t *testing.T) {
 				ResultPath:  resultPath,
 			})
 			batch := runnerexec.Batch{ID: "b_1", Tests: []plan.TestCase{{Format: plan.TestCaseFormatSelector, Value: "a.test.js"}}}
-			if got := runPoolCommand(context.Background(), testRunner, batch, false); got.Status != tc.wantStatus {
+			got, wroteReport := runPoolCommand(context.Background(), testRunner, batch, false)
+			if got.Status != tc.wantStatus {
 				t.Fatalf("status=%q, want %q", got.Status, tc.wantStatus)
+			}
+			if wroteReport != tc.wroteReport {
+				t.Errorf("wrote report=%t, want %t", wroteReport, tc.wroteReport)
 			}
 		})
 	}
