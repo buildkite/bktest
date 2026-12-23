@@ -41,9 +41,9 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     testLocationInResults: true
     ```
 
-    Dependency recording is experimental and disabled by default. The record format may change. Enabling it writes local records only; it does not upload dependencies or enable dependency-based test selection.
+    Dependency recording is experimental and disabled by default. The record format may change. It doesn't enable dependency-based test selection.
 
-    To [record dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#record-dependencies) with Jest 29 or 30, set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. bktest supplies the runtime by default. If you run Jest directly, set `runtime: 'buildkite-test-collector/jest/runtime'`.
+    To [record and upload dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#record-dependencies) with Jest 29 or 30, run Jest with bktest and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. bktest supplies the runtime by default. If bktest runs Jest through a wrapper such as `yarn test`, set `runtime: 'buildkite-test-collector/jest/runtime'`.
 
     Records go to `<rootDir>/tmp/jest-depmap/records`. Run the full suite when Babel or Jest configuration changes. The recorder can't see lookups outside Jest's sandbox.
 

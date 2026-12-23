@@ -26,9 +26,9 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. Enabling it also [uploads dependencies to Test Engine](#upload-dependencies) on eligible Buildkite jobs.
+> Dependency recording is experimental and disabled by default. bktest records dependencies only on Buildkite jobs that can [upload them to Test Engine](#upload-dependencies).
 
-Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
+Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
 For `npx jest` and `jest`, bktest supplies the collector runtime unless any project already sets a runtime. For wrappers such as `yarn test`, set `runtime: 'buildkite-test-collector/jest/runtime'` in Jest's configuration. To keep a custom runtime, export `require('buildkite-test-collector/jest/runtime').extend(MyRuntime)` from your runtime module.
 
@@ -38,9 +38,21 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-Outside Buildkite, `bktest run` records locally without uploading. In Buildkite, it records and attempts to upload on pushes and scheduled builds on any branch. It skips both steps for pull requests, tags and jobs using `--no-oidc`.
+`bktest run` records and uploads on Buildkite pushes and scheduled builds. It skips both for local runs, pull requests, tags and jobs using `--no-oidc`.
 
-Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes. Set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1` only on those branches; Test Engine refuses uploads from the others.
+Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes.
+
+Set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1` only on those branches; Test Engine refuses uploads from the others. For a policy that trusts `main` and `release`:
+
+```yaml
+steps:
+  - label: ":jest: Jest"
+    command: |
+      case "$$BUILDKITE_BRANCH" in
+        main|release) export BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1 ;;
+      esac
+      bktest run
+```
 
 If any file passed or failed, bktest sends one map of paths, fingerprints and outcomes after the final attempt. If the upload fails, bktest prints Test Engine's reason in the job log and adds a warning annotation to the build, without changing the exit status. Recording doesn't change which tests run.
 

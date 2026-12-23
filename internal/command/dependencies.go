@@ -53,12 +53,8 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 }
 
 func configureJestRecording(cfg *config.Config) {
-	const flag = "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES"
+	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
-		return
-	}
-	// Outside Buildkite, keep recording locally without requiring job credentials.
-	if cfg.JobID == "" && os.Getenv("BUILDKITE") != "true" {
 		return
 	}
 	source := os.Getenv("BUILDKITE_SOURCE")

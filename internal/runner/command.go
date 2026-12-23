@@ -45,7 +45,7 @@ func commandWithEnvironment(runner TestRunner, commandName string, commandArgs [
 }
 
 func recordsJestDependencies(runner TestRunner, cmd *exec.Cmd) bool {
-	return runner.Name() == "Jest" && slices.Contains(cmd.Env, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1")
+	return runner.Name() == "Jest" && slices.Contains(cmd.Env, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1")
 }
 
 func environmentWithOverrides(environment []string, overrides map[string]string) []string {

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
+- ⚠️ **BREAKING:** Jest: record dependencies when `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1` instead of `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Use it with bktest, which uploads the records.
 
 ## 1.17.0
 

@@ -376,7 +376,7 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
     try {
       const result = await spoolRun({
         files: 2, args: ['--runInBand'],
-        env: { BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+        env: { BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
         body: `test('work', () => {
           if (__filename.endsWith('1.test.js')) require('@opentelemetry/api').trace.getTracer('fixture').startSpan('child').end()
         })`,
@@ -991,7 +991,7 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
       const output = path.join(dir, 'records')
       const outcome = await runChildren('extended', {
         config: JSON.stringify(config),
-        env: { BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+        env: { BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
       })
       if (outcome.result.code) throw new Error(outcome.result.stderr)
       expect(outcome.result.code).toBe(0)

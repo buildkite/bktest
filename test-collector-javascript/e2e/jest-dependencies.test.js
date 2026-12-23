@@ -26,7 +26,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
     const result = spawnSync(process.execPath, [jestBin, '--runInBand', '--config', JSON.stringify(config), ...args], {
       cwd, encoding: 'utf8', env: {
         ...process.env, BUILDKITE_TEST_COLLECTOR_OTEL_SETTINGS: undefined,
-        BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: enabled,
+        BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES: enabled,
         BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: 'records',
       },
     })

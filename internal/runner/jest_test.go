@@ -82,7 +82,7 @@ func TestJestRecordingRuntime(t *testing.T) {
 		{"invalid config", `unknown()`, "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+			t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 			if err := os.WriteFile(config, []byte("module.exports = "+tc.config), 0644); err != nil {
 				t.Fatal(err)
 			}
