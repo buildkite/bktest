@@ -490,7 +490,7 @@ func TestRun_VitestRetryExitZeroWithRemainingFailures(t *testing.T) {
 			retryScript := `cp retry.json "$1"`
 			switch tc.status {
 			case "missing":
-				retryScript = `rm "$1"`
+				retryScript = `:`
 			case "invalid":
 				retryScript = `printf 'invalid JSON' > "$1"`
 			}
