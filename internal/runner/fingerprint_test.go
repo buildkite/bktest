@@ -112,7 +112,9 @@ func TestFingerprintGlobsWithUnreadableEntries(t *testing.T) {
 			require.NoError(t, os.Symlink(target, name))
 			t.Cleanup(func() { require.NoError(t, os.Remove(name)) })
 			assert.Equal(t, want, FingerprintDependencies(root, keys))
-			assert.Empty(t, FingerprintDependencies(root, []string{"file:" + name}))
+			assert.Empty(t, FingerprintDependencies(root, []string{
+				"file:" + name, "glob:" + name + "{,.*,/package.json,/index,/index.*}",
+			}))
 		})
 	}
 	assert.Equal(t, clean, FingerprintDependencies(root, keys))
@@ -154,7 +156,6 @@ func TestFingerprintUnavailableInputs(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"file:alias":       "f04aaf82a00323718412dc713f231e108921aaeb",
 		"file:broken":      "absent",
-		"glob:esc*":        "fb0dd4f33d5432724c426673b15276bd91168c79",
 		"glob:**/no-match": emptyBlob,
 		"file:.":           "directory",
 	}, got)
