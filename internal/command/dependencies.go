@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -104,6 +106,19 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
 	return client.UploadDependencies(ctx, token, body)
+}
+
+// The exit status ignores upload failures, so the annotation is what makes them visible.
+func reportDependencyUploadFailure(ctx context.Context, cfg *config.Config, uploadErr error) {
+	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not upload test dependencies: %v\n", uploadErr)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	body := fmt.Sprintf("**Test Engine didn't store this build's Jest dependencies.** Test results aren't affected.\n\n"+
+		"`%v`\n\nSee [Upload dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#upload-dependencies).", uploadErr)
+	cmd := exec.CommandContext(ctx, cfg.BuildkiteAgentCommand, "annotate", "--style", "warning", "--context", "bktest-dependency-upload", body) //nolint:gosec
+	if output, err := cmd.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not annotate the build: %v: %s\n", err, bytes.TrimSpace(output))
+	}
 }
 
 // Inside Docker, BUILDKITE_BUILD_CHECKOUT_PATH can be the host's path. Use the
