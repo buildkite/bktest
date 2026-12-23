@@ -30,15 +30,15 @@ func (c *Client) UploadDependencies(ctx context.Context, token string, body []by
 	}
 	var refusal struct {
 		Message string `json:"message"`
-		Reason  string `json:"reason"`
+		Code    string `json:"code"`
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&refusal)
 	msg := "dependency upload returned " + resp.Status
 	if refusal.Message != "" {
 		msg += ": " + refusal.Message
 	}
-	if refusal.Reason != "" {
-		msg += " (" + refusal.Reason + ")"
+	if refusal.Code != "" {
+		msg += " (" + refusal.Code + ")"
 	}
 	return errors.New(msg)
 }

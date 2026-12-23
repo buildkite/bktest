@@ -351,7 +351,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 					w.WriteHeader(tc.response)
 				}
 				if tc.response >= 400 {
-					fmt.Fprint(w, `{"message":"Upload refused","reason":"test_reason"}`)
+					fmt.Fprint(w, `{"message":"Upload refused","code":"test_code"}`)
 				}
 			}))
 			cfg := &config.Config{
@@ -380,7 +380,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			output, err := os.ReadFile(log)
 			require.NoError(t, err)
 			if tc.response >= 400 {
-				want := fmt.Sprintf("dependency upload returned %d %s: Upload refused (test_reason)", tc.response, http.StatusText(tc.response))
+				want := fmt.Sprintf("dependency upload returned %d %s: Upload refused (test_code)", tc.response, http.StatusText(tc.response))
 				assert.Contains(t, string(output), "Warning: could not upload test dependencies: "+want+"\n")
 				args, err := os.ReadFile(annotation)
 				require.NoError(t, err)
