@@ -84,6 +84,55 @@ func TestFingerprintRecursiveMockGlobs(t *testing.T) {
 	}
 }
 
+func TestFingerprintGlobsWithUnreadableEntries(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	outside := t.TempDir()
+	for _, dir := range []string{"web/__mocks__", filepath.Join(outside, "__mocks__")} {
+		require.NoError(t, os.MkdirAll(dir, 0755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "foo.ts"), nil, 0644))
+	}
+	const mocks = "glob:**/__mocks__/foo{.*,/index.*}"
+	const scoped = "glob:web/**/__mocks__/foo{.*,/index.*}"
+	const named = "glob:**/blocked*"
+	keys := []string{mocks, scoped, named, "glob:**/.babelrc*"}
+	clean := FingerprintDependencies(root, keys)
+	require.Len(t, clean, len(keys))
+	require.NotEqual(t, emptyBlob, clean[mocks])
+	require.Equal(t, clean[mocks], clean[scoped])
+	const name = "blocked.ts"
+	require.NoError(t, os.WriteFile(name, nil, 0644))
+	want := FingerprintDependencies(root, keys)
+	require.NotEqual(t, clean[named], want[named])
+	require.NoError(t, os.Remove(name))
+
+	for _, target := range []string{outside, filepath.Join(outside, "missing"), filepath.Join(root, "web"), filepath.Join(root, "web/__mocks__/foo.ts"), "../.."} {
+		t.Run(target, func(t *testing.T) {
+			require.NoError(t, os.Symlink(target, name))
+			t.Cleanup(func() { require.NoError(t, os.Remove(name)) })
+			assert.Equal(t, want, FingerprintDependencies(root, keys))
+			assert.Empty(t, FingerprintDependencies(root, []string{"file:" + name}))
+		})
+	}
+	assert.Equal(t, clean, FingerprintDependencies(root, keys))
+
+	t.Run("unreadable directory", func(t *testing.T) {
+		require.NoError(t, os.MkdirAll(name+"/__mocks__", 0755))
+		require.NoError(t, os.WriteFile(name+"/__mocks__/foo.ts", nil, 0644))
+		require.NoError(t, os.Chmod(name, 0))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(name, 0755)) })
+		if _, err := os.ReadDir(name); !os.IsPermission(err) {
+			t.Skipf("cannot deny directory access: %v", err)
+		}
+		assert.Equal(t, want, FingerprintDependencies(root, keys))
+		assert.Empty(t, FingerprintDependencies(root, []string{"glob:blocked.ts/**/*.ts"}))
+		require.NoError(t, os.Chmod(name, 0755))
+		after := FingerprintDependencies(root, keys)
+		assert.NotEqual(t, want[mocks], after[mocks])
+		assert.Equal(t, want[scoped], after[scoped])
+	})
+}
+
 func TestFingerprintUnavailableInputs(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
@@ -97,9 +146,11 @@ func TestFingerprintUnavailableInputs(t *testing.T) {
 		"dir:labels", "file:.", "glob:[abc", "glob:**/no-match", "runtime:node", "runtime:unknown", "env:PATH",
 	})
 	assert.Equal(t, map[string]string{
-		"file:alias":  "f04aaf82a00323718412dc713f231e108921aaeb",
-		"file:broken": "absent",
-		"file:.":      "directory",
+		"file:alias":       "f04aaf82a00323718412dc713f231e108921aaeb",
+		"file:broken":      "absent",
+		"glob:esc*":        "fb0dd4f33d5432724c426673b15276bd91168c79",
+		"glob:**/no-match": emptyBlob,
+		"file:.":           "directory",
 	}, got)
 }
 

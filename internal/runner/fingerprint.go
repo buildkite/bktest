@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"drjosh.dev/zzglob"
+	"github.com/buildkite/bktest/v3/internal/debug"
 )
 
 // FingerprintDependencies evaluates repository-relative keys for a new build.
@@ -213,6 +214,7 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 		return "", nil
 	}
 	slices.Sort(matches)
+	matches = slices.Compact(matches)
 	var listing bytes.Buffer
 	for _, path := range matches {
 		listing.WriteString(path)
@@ -223,12 +225,16 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 
 func (s *snapshot) walkGlob(p *zzglob.Pattern) ([]string, error) {
 	var matches []string
+	var root string
 	err := p.Glob(func(path string, entry fs.DirEntry, err error) error {
+		if root == "" {
+			root = path
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			// A missing search root has no matches.
 			return nil
 		}
-		if err != nil {
+		if err != nil && (path == root || entry == nil) {
 			return err
 		}
 		// A literal pattern prefix can start the walk inside an excluded tree.
@@ -239,6 +245,16 @@ func (s *snapshot) walkGlob(p *zzglob.Pattern) ([]string, error) {
 				}
 				return nil
 			}
+		}
+		if err != nil {
+			debug.Printf("Skipping unreadable dependency glob entry %q: %v", path, err)
+			if p.Match(path) {
+				matches = append(matches, path)
+			}
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
 			if info, err := s.repo.Stat(path); err == nil && info.IsDir() {
