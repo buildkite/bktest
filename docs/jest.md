@@ -34,9 +34,11 @@ For `npx jest` and `jest`, bktest supplies the collector runtime unless any proj
 
 The collector writes one JSON record per test file to `<rootDir>/tmp/jest-depmap/records`. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change the directory. Start each run with an empty directory and keep full records when `--testNamePattern` retries produce partial ones.
 
-bktest tracks `**/jest.config.*` and `**/tsconfig*.json` across the checkout. It also tracks `.babelrc*` and `.babelignore` files, and checks for `babel.config.*` and `package.json` in the working directory and its parents up to the checkout root.
+bktest tracks `jest.config.*` files with JavaScript, TypeScript or JSON extensions, and `tsconfig*.json` files, across the checkout. It also tracks `.babelrc*` and `.babelignore` files, and checks for `babel.config.*` and `package.json` in the working directory and its parents up to the checkout root.
 
-The collector records local modules named in Jest's configuration for the test environment, global setup and teardown, transforms, resolver and snapshot resolver. Run the full suite when an untracked input changes, such as an environment set by `@jest-environment`, a `jest.preset.js`, or a nested `package.json` or `babel.config.*` outside the working directory and its parents. Files these modules or configs import outside Jest's test sandbox are untracked unless they match the patterns above.
+The collector records local modules named in Jest's configuration for the runtime, test runner, test environment, global setup and teardown, transforms, resolver and snapshot resolver. Run the full suite when an untracked input changes, such as an environment set by `@jest-environment`, a `jest.preset.js`, or a nested `package.json` or `babel.config.*` outside the working directory and its parents. Files these modules or configs import outside Jest's test sandbox are untracked unless they match the patterns above.
+
+Upgrading bktest or the collector does not invalidate older records. A record can still let a test skip for up to seven days after the record was written, even if it lacks a newly tracked input.
 
 ### Upload dependencies
 

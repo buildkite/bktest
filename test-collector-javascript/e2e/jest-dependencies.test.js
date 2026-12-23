@@ -1,10 +1,12 @@
 const { spawnSync } = require('child_process')
+const { createRequire } = require('module')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
 const example = path.join(__dirname, '../examples/jest')
 const jestBin = require.resolve('jest/bin/jest', { paths: [example] })
+const jestRequire = createRequire(jestBin)
 const version = require(require.resolve('jest/package.json', { paths: [example] })).version
 
 test('records sandbox inputs separately for each Jest file, including cached and mocked resolutions', () => {
@@ -16,7 +18,8 @@ test('records sandbox inputs separately for each Jest file, including cached and
   const output = path.join(cwd, 'records')
   const config = {
     rootDir: cwd,
-    runtime: require.resolve('../jest/runtime'),
+    runtime: '<rootDir>/runtime.js',
+    testRunner: '<rootDir>/test-runner.js',
     testEnvironment: '<rootDir>/environment.js',
     globalTeardown: '<rootDir>/global-teardown.js',
     resolver: '<rootDir>/resolver.js',
@@ -34,6 +37,8 @@ test('records sandbox inputs separately for each Jest file, including cached and
     const result = spawnSync(process.execPath, [jestBin, '--runInBand', '--config', JSON.stringify(rootConfig), ...args], {
       cwd, encoding: 'utf8', env: {
         ...process.env, BUILDKITE_TEST_COLLECTOR_OTEL_SETTINGS: undefined,
+        NODE_PATH: [path.dirname(path.dirname(jestRequire.resolve('jest-runtime/package.json'))), process.env.NODE_PATH]
+          .filter(Boolean).join(path.delimiter),
         BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: enabled,
         BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: 'records',
       },
@@ -44,6 +49,8 @@ test('records sandbox inputs separately for each Jest file, including cached and
   const records = () => fs.readdirSync(output).map(file => JSON.parse(fs.readFileSync(path.join(output, file))))
   try {
     const fixtures = {
+      'runtime.js': `module.exports = require(${JSON.stringify(require.resolve('../jest/runtime'))})`,
+      'test-runner.js': `module.exports = require(${JSON.stringify(jestRequire.resolve('jest-circus/runner'))})`,
       'environment.js': `module.exports = require(${JSON.stringify(require.resolve('jest-environment-node'))}).TestEnvironment`,
       'node_modules/local-transform/index.js': 'exports.process = code => ({ code })',
       '../root-setup.js': 'module.exports = () => {}',
@@ -140,7 +147,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
         globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('__mocks__/factory{,.*}')]),
       })
       expect(record.files).toEqual(expect.arrayContaining([
-        'environment.js', '../root-setup.js', 'global-teardown.js',
+        'runtime.js', 'test-runner.js', 'environment.js', '../root-setup.js', 'global-teardown.js',
         'resolver.js', 'snapshot-resolver.js', 'transform.js',
       ].map(full)))
       expect(record.files).not.toContain(full('node_modules/local-transform/index.js'))
