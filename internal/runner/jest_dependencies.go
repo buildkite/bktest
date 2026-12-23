@@ -59,8 +59,16 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 		dir = "."
 	}
 	keys := []string{"runtime:node"}
+	for _, name := range s.globalEnv {
+		keys = append(keys, "env:"+name)
+	}
 	// Babel also resolves configuration relative to each transformed source file.
 	patterns := []string{"**/.babelrc*", "**/.babelignore", "**/jest.config.*", "**/tsconfig*.json"}
+	for line := range strings.SplitSeq(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES"), "\n") {
+		if pattern := strings.TrimSpace(line); pattern != "" {
+			patterns = append(patterns, pattern)
+		}
+	}
 	files := []string{
 		"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
 		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc", ".babelignore",
@@ -75,7 +83,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 			break
 		}
 	}
-	for _, pattern := range patterns {
+	for _, pattern := range uniqueInputs(patterns) {
 		id, matches := s.glob(pattern)
 		s.cache["glob:"+pattern] = id
 		keys = append(keys, "glob:"+pattern)

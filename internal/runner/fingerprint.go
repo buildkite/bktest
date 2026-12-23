@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"crypto/sha1" // #nosec G505 -- Git's SHA-1 object format.
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -42,13 +43,17 @@ func (s *snapshot) values(keys []string) map[string]string {
 type snapshot struct {
 	repo      *os.Root
 	cache     map[string]string
+	globalEnv []string
 	globFS    *globFilesystem
 	globPaths func() ([]string, error)
 }
 
 func newSnapshot(root string) *snapshot {
 	repo, _ := os.OpenRoot(root) // An unavailable checkout yields no answers.
-	return &snapshot{repo: repo, cache: make(map[string]string)}
+	return &snapshot{
+		repo: repo, cache: make(map[string]string),
+		globalEnv: strings.Fields(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV")),
+	}
 }
 
 func (s *snapshot) close() {
@@ -75,6 +80,17 @@ func (s *snapshot) fingerprint(key string) string {
 		return strings.TrimSpace(string(version))
 	}
 	kind, name, ok := strings.Cut(key, ":")
+	if kind == "env" && ok {
+		// Planning keys come from the server; only hash names the job opted into.
+		if !slices.Contains(s.globalEnv, name) || strings.ContainsAny(name, "=\x00") {
+			return ""
+		}
+		value, set := os.LookupEnv(name)
+		if !set {
+			return "absent"
+		}
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
+	}
 	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
 		return ""
 	}
@@ -160,6 +176,9 @@ func (g *globFilesystem) ReadDir(name string) ([]fs.DirEntry, error) {
 
 // Return the matches too so global config files can be hashed without a second walk.
 func (s *snapshot) glob(pattern string) (string, []string) {
+	if !fs.ValidPath(pattern) || strings.ContainsRune(pattern, 0) {
+		return "", nil
+	}
 	// The recorder uses forward slashes and backslash escapes on every OS.
 	p, err := zzglob.Parse(pattern, zzglob.ExpandTilde(false), zzglob.WithSwapSlashes(false), zzglob.AllowEscaping(true))
 	if err != nil {

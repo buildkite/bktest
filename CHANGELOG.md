@@ -3,6 +3,7 @@
 - Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs. The summary shows how many tests Test Engine selected for each reason.
 - Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders.
 - Track nested Jest configs and TypeScript configs as shared dependencies so changes can rerun affected suites.
+- Let Jest suites [record extra shared files and environment variables](./docs/jest.md#track-extra-shared-inputs) for dependency-based test selection.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.

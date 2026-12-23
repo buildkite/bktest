@@ -206,3 +206,48 @@ func TestFingerprintJestGlobals(t *testing.T) {
 		assert.Equal(t, []string{"unreadable_dependency"}, receipt.IncompleteReasons())
 	}
 }
+
+func TestFingerprintJestExtraGlobals(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES", ".env.test\nconfigs/**/*.{json,js}\n")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TZ TEST_MODE")
+	t.Setenv("TZ", "UTC")
+	t.Setenv("TEST_MODE", "")
+	require.NoError(t, os.Unsetenv("TEST_MODE"))
+	t.Setenv("UNLISTED_TEST_INPUT", "control")
+	require.NoError(t, os.WriteFile(".env.test", []byte("abc"), 0600))
+	require.NoError(t, os.MkdirAll("configs/nested", 0755))
+	require.NoError(t, os.WriteFile("configs/nested/relay.json", nil, 0600))
+	r := RunResult{Dependencies: map[string]*DependencyReceipt{
+		"a": {Selector: "a", full: true},
+		"b": {Selector: "b", full: true},
+	}}
+	receipts := r.FingerprintJestDependencies(root)
+	a := receipts["a"]
+	before := a.Fingerprints
+	require.Empty(t, a.IncompleteReasons())
+	require.Equal(t, before, receipts["b"].Fingerprints)
+	assert.Equal(t, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f", before["file:.env.test"])
+	assert.Equal(t, emptyBlob, before["file:configs/nested/relay.json"])
+	assert.Regexp(t, `^[a-f0-9]{64}$`, before["env:TZ"])
+	assert.Equal(t, "absent", before["env:TEST_MODE"])
+	assert.NotContains(t, before, "env:UNLISTED_TEST_INPUT")
+	keys := append(slices.Collect(maps.Keys(before)), "env:UNLISTED_TEST_INPUT")
+	assert.Equal(t, before, FingerprintDependencies(root, keys))
+
+	t.Setenv("TZ", "Australia/Brisbane")
+	t.Setenv("TEST_MODE", "")
+	require.NoError(t, os.Remove(".env.test"))
+	require.NoError(t, os.WriteFile("configs/nested/another.js", nil, 0600))
+	after := FingerprintDependencies(root, keys)
+	assert.NotEqual(t, before["env:TZ"], after["env:TZ"])
+	assert.Regexp(t, `^[a-f0-9]{64}$`, after["env:TEST_MODE"])
+	assert.Equal(t, "absent", after["file:.env.test"])
+	assert.NotEqual(t, before["glob:.env.test"], after["glob:.env.test"])
+	assert.NotEqual(t, before["glob:configs/**/*.{json,js}"], after["glob:configs/**/*.{json,js}"])
+	assert.Equal(t, before["file:configs/nested/relay.json"], after["file:configs/nested/relay.json"])
+
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TEST_MODE")
+	assert.NotContains(t, FingerprintDependencies(root, keys), "env:TZ")
+}
