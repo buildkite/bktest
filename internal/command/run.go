@@ -132,7 +132,7 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 		sendMetadata(ctx, apiClient, cfg, timeline, runResult.Statistics())
 	}
 	if uploadErr := uploadDependencies(ctx, apiClient, cfg, &runResult, locationPrefix); uploadErr != nil {
-		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not upload test dependencies: %v\n", uploadErr)
+		reportDependencyUploadFailure(ctx, cfg, uploadErr)
 	}
 
 	if !assignedTests && err == nil {
@@ -652,7 +652,10 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 			runErr = err
 		}
 
-		uploadResults(ctx, apiClient, cfg, testRunner, attemptCount > 0)
+		clearFailed := errors.Is(runErr, runner.ErrClearResultFile)
+		if !clearFailed {
+			uploadResults(ctx, apiClient, cfg, testRunner, attemptCount > 0)
+		}
 
 		if attemptCount == 0 {
 			*timeline = append(*timeline, api.Timeline{
@@ -671,7 +674,7 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 		// retrying the failed tests, so the run is terminal. Test files that
 		// failed to run, such as files that didn't load, still error the run,
 		// but the other files' failed tests are retried.
-		if !runResult.Retryable() {
+		if clearFailed || !runResult.Retryable() {
 			return *runResult, runErr
 		}
 

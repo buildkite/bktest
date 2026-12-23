@@ -258,8 +258,11 @@ func TestResultHistorySelection(t *testing.T) {
 }
 
 func TestRunJestDependencyUpload(t *testing.T) {
-	agent, err := filepath.Abs("../config/mock-buildkite-agent")
-	require.NoError(t, err)
+	agent := filepath.Join(t.TempDir(), "buildkite-agent")
+	require.NoError(t, os.WriteFile(agent, []byte(`#!/bin/sh
+if [ "$1" = annotate ]; then shift; printf '%s\n' "$@" > "$ANNOTATION"; exit; fi
+echo mocktoken
+`), 0o755))
 	root := t.TempDir()
 	t.Chdir(root)
 	require.NoError(t, os.Mkdir(".git", 0o755))
@@ -328,6 +331,8 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			}
 			records := t.TempDir()
 			t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", records)
+			annotation := filepath.Join(t.TempDir(), "annotation")
+			t.Setenv("ANNOTATION", annotation)
 			log := captureJobLog(t, "bktest/run")
 			var uploads [][]byte
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -344,6 +349,9 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				uploads = append(uploads, body)
 				if tc.response != 0 {
 					w.WriteHeader(tc.response)
+				}
+				if tc.response >= 400 {
+					fmt.Fprint(w, `{"message":"Upload refused","code":"test_code"}`)
 				}
 			}))
 			cfg := &config.Config{
@@ -372,9 +380,15 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			output, err := os.ReadFile(log)
 			require.NoError(t, err)
 			if tc.response >= 400 {
-				assert.Contains(t, string(output), fmt.Sprintf("Warning: could not upload test dependencies: dependency upload returned %d", tc.response))
+				want := fmt.Sprintf("dependency upload returned %d %s: Upload refused (test_code)", tc.response, http.StatusText(tc.response))
+				assert.Contains(t, string(output), "Warning: could not upload test dependencies: "+want+"\n")
+				args, err := os.ReadFile(annotation)
+				require.NoError(t, err)
+				assert.True(t, strings.HasPrefix(string(args), "--style\nwarning\n--context\nbktest-dependency-upload\n**"), "annotate args: %q", args)
+				assert.Contains(t, string(args), "`"+want+"`")
 			} else {
 				assert.NotContains(t, string(output), "could not upload test dependencies")
+				assert.NoFileExists(t, annotation)
 			}
 			if tc.response == 0 {
 				require.Empty(t, uploads)
