@@ -14,10 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 
 	"drjosh.dev/zzglob"
+	"github.com/buildkite/bktest/v3/internal/debug"
 )
 
 var globalEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -206,7 +208,7 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 	if s.globFS == nil {
 		s.globFS = &globFilesystem{s.repo.FS(), make(map[string]globDirectory)}
 		s.globPaths = sync.OnceValues(func() ([]string, error) {
-			paths, err := s.walkGlob(zzglob.MustParse("**"))
+			paths, err := s.walkGlob(zzglob.MustParse("**"), true)
 			slices.Sort(paths)
 			return paths, err
 		})
@@ -228,7 +230,7 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 		}
 		if prefix != "" && (err != nil || len(paths) == 0 || !strings.HasPrefix(paths[0], prefix)) {
 			// A scoped walk ignores unrelated errors and can resolve differently spelled roots.
-			matches, err = s.walkGlob(p)
+			matches, err = s.walkGlob(p, true)
 		} else {
 			// Skip paths without the initial ASCII literal before running the matcher.
 			literal := rest
@@ -245,12 +247,13 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 			}
 		}
 	} else {
-		matches, err = s.walkGlob(p)
+		matches, err = s.walkGlob(p, recursive)
 	}
 	if err != nil {
 		return "", nil
 	}
 	slices.Sort(matches)
+	matches = slices.Compact(matches)
 	var listing bytes.Buffer
 	for _, path := range matches {
 		listing.WriteString(path)
@@ -259,14 +262,20 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 	return gitBlobID(&listing, int64(listing.Len())), matches
 }
 
-func (s *snapshot) walkGlob(p *zzglob.Pattern) ([]string, error) {
+func (s *snapshot) walkGlob(p *zzglob.Pattern, skipUnreadable bool) ([]string, error) {
 	var matches []string
+	var root string
 	err := p.Glob(func(path string, entry fs.DirEntry, err error) error {
+		if root == "" {
+			root = path
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			// A missing search root has no matches.
 			return nil
 		}
-		if err != nil {
+		// Module lookups can resolve through unreadable entries, and symlink loops can multiply the walk.
+		if err != nil && (!skipUnreadable || path == root || entry == nil || errors.Is(err, syscall.ELOOP)) {
+			debug.Printf("Stopping dependency glob walk at %q: %v", path, err)
 			return err
 		}
 		// A literal pattern prefix can start the walk inside an excluded tree.
@@ -277,6 +286,16 @@ func (s *snapshot) walkGlob(p *zzglob.Pattern) ([]string, error) {
 				}
 				return nil
 			}
+		}
+		if err != nil {
+			debug.Printf("Skipping unreadable dependency glob entry %q: %v", path, err)
+			if p.Match(path) {
+				matches = append(matches, path)
+			}
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
 			if info, err := s.repo.Stat(path); err == nil && info.IsDir() {
