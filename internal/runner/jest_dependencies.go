@@ -59,7 +59,11 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if err != nil || !filepath.IsLocal(dir) {
 		dir = "."
 	}
-	keys := []string{"runtime:node", "glob-content:**/jest.config.*", "glob-content:**/tsconfig*.json"}
+	keys := []string{
+		"runtime:node",
+		"glob-content:**/jest.config{,.*}.{js,ts,mjs,cjs,mts,cts,json}",
+		"glob-content:**/tsconfig*.json",
+	}
 	var extra []string
 	for _, name := range s.globalEnv {
 		extra = append(extra, "env:"+name)

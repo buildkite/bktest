@@ -140,6 +140,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   const isInput = file => path.isAbsolute(file) && !generatedDirs.some(dir => file === dir || file.startsWith(dir + path.sep))
   const installed = file => file.split(path.sep).includes('node_modules')
   for (const file of [
+    config.runtime, config.testRunner,
     config.testEnvironment, config.resolver, config.snapshotResolver,
     config.globalSetup, config.globalTeardown,
     globalConfig?.globalSetup, globalConfig?.globalTeardown,
