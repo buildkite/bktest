@@ -160,36 +160,35 @@ func consumeTestLeases(t *testing.T, cfg config.Config, leases [][]api.LeaseAtte
 	return completed, uploads, err
 }
 
-func TestPoolConsumeUsesSymlinkedReport(t *testing.T) {
+func TestPoolConsumeDoesNotReuseSymlinkedReport(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile("previous.json", []byte(`{"testResults":[]}`), 0600); err != nil {
+	report := `{"testResults":[{"name":"a.test.js","status":"passed","assertionResults":[{"title":"works","status":"passed"}]}]}`
+	if err := os.WriteFile("previous.json", []byte(report), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("previous.json", "report.json"); err != nil {
 		t.Fatal(err)
 	}
-	report := `{"testResults":[{"name":"a.test.js","status":"passed","assertionResults":[{"title":"works","status":"passed"}]}]}`
-	if err := os.WriteFile("fresh.json", []byte(report), 0600); err != nil {
-		t.Fatal(err)
-	}
 	cfg := config.New()
 	cfg.TestRunner, cfg.ResultPath = "jest", "report.json"
-	cfg.TestCommand = `sh -c 'test -L "$1" && test -f "$1" && cp fresh.json "$1"' sh {{resultPath}}`
+	cfg.TestCommand = `sh -c 'touch ran; exit 1' sh {{resultPath}}`
 	leases := [][]api.LeaseAttempt{{{
 		ID: "a", SelectorType: "test_plan_test_case_v1", Selector: plan.TestCase{Format: plan.TestCaseFormatSelector, Value: "a.test.js"},
 	}}}
-	getStderr := captureStderr(t)
 
 	completed, uploads, err := consumeTestLeases(t, cfg, leases, "", 0)
 
-	if got := getStderr(); !strings.Contains(got, `Warning: report path "report.json" is a symlink`) {
-		t.Errorf("stderr=%q, want symlink warning", got)
+	if want := []api.AttemptResult{{AttemptID: "a", Result: "errored"}}; err == nil || !reflect.DeepEqual(completed["lease-1"], want) {
+		t.Errorf("completed=%v err=%v, want errored lease", completed, err)
 	}
-	if want := []api.AttemptResult{{AttemptID: "a", Result: "passed"}}; err != nil || !reflect.DeepEqual(completed["lease-1"], want) {
-		t.Errorf("completed=%v err=%v, want passed lease", completed, err)
+	if uploads != 0 {
+		t.Errorf("uploads=%d, want 0", uploads)
 	}
-	if uploads != 1 {
-		t.Errorf("uploads=%d, want 1", uploads)
+	if _, err := os.Stat("ran"); err != nil {
+		t.Errorf("test command did not run: %v", err)
+	}
+	if _, err := os.Lstat("report.json"); !os.IsNotExist(err) {
+		t.Errorf("stat report link: %v, want it removed", err)
 	}
 	if got, err := os.ReadFile("previous.json"); err != nil || string(got) != report {
 		t.Errorf("report target contents=%q err=%v, want %q", got, err, report)

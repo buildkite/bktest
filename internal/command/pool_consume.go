@@ -116,7 +116,7 @@ func runPoolCommand(ctx context.Context, testRunner *runner.PluginRunner, batch 
 	if retry {
 		fmt.Printf("+++ Buildkite Test Engine Client: ♻️ Retrying %d failed tests\n", len(batch.Tests))
 	}
-	if err := testRunner.ClearResultFile(); err != nil {
+	if err := testRunner.ClearResultFile(false); err != nil {
 		return errored("%v", err), false
 	}
 	cmd, err := runner.BuildCommand(testRunner, batch.Tests, retry)

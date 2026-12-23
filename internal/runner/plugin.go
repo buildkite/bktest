@@ -108,7 +108,7 @@ func (p *PluginRunner) CommandNameAndArgs(tests []plan.TestCase, retry bool) (st
 
 var ErrClearResultFile = errors.New("failed to remove the previous test report")
 
-func (p *PluginRunner) ClearResultFile() error {
+func (p *PluginRunner) ClearResultFile(keepSymlink bool) error {
 	path := p.ResultFilePath()
 	if path == "" || p.BatchReportFormat() == "" {
 		return nil
@@ -119,10 +119,11 @@ func (p *PluginRunner) ClearResultFile() error {
 	}
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: report path %q is a symlink; leaving it in place. Point bktest directly at the report file to avoid stale results.\n", path)
-			return nil
-		}
-		if !info.Mode().IsRegular() {
+			if keepSymlink {
+				fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: report path %q is a symlink; leaving it in place. Point bktest directly at the report file to avoid stale results.\n", path)
+				return nil
+			}
+		} else if !info.Mode().IsRegular() {
 			return fmt.Errorf("%w: %q is not a regular file", ErrClearResultFile, path)
 		}
 		err = os.Remove(path)
@@ -134,7 +135,7 @@ func (p *PluginRunner) ClearResultFile() error {
 }
 
 func (p *PluginRunner) Run(result *RunResult, tests []plan.TestCase, retry bool) error {
-	if err := p.ClearResultFile(); err != nil {
+	if err := p.ClearResultFile(true); err != nil {
 		return err
 	}
 	prepared, err := p.prepareAttempt(tests, retry)
