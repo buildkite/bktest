@@ -39,25 +39,16 @@ func (c *Client) CheckDependencyUpload(ctx context.Context, token string) error 
 		return err
 	}
 	defer resp.Body.Close()
-	status := resp.StatusCode
-	if status == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
 
-	refusal := DependencyRefusal{StatusCode: status}
-	if (status >= 400 && status < 500 && status != http.StatusNotFound) || status == http.StatusServiceUnavailable {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&refusal); err != nil {
-			refusal = DependencyRefusal{StatusCode: status}
-		}
+	refusal := &DependencyRefusal{StatusCode: resp.StatusCode}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(refusal)
+	if refusal.Reason == "" && resp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("eligibility check returned %s", resp.Status)
 	}
-	if status == http.StatusUnauthorized {
-		refusal.Reason = ""
-		return &refusal
-	}
-	if refusal.Reason != "" && (status != http.StatusServiceUnavailable || refusal.Reason == "uploads_disabled") {
-		return &refusal
-	}
-	return fmt.Errorf("eligibility check returned %s", resp.Status)
+	return refusal
 }
 
 // UploadDependencies sends one gzip member. Retrying a POST can store a duplicate map.
