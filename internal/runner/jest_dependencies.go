@@ -58,7 +58,11 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if err != nil || !filepath.IsLocal(dir) {
 		dir = "."
 	}
-	keys := []string{"runtime:node"}
+	keys := []string{
+		"runtime:node",
+		"glob-content:**/jest.config{,.*}.{js,ts,mjs,cjs,mts,cts,json}",
+		"glob-content:**/tsconfig*.json",
+	}
 	// Babel also resolves configuration relative to each transformed source file.
 	patterns := []string{"**/.babelrc*", "**/.babelignore"}
 	files := []string{
@@ -70,7 +74,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 			keys = append(keys, "file:"+path.Join(dir, name))
 		}
 		base := globLiteral.ReplaceAllString(dir, `\$0`)
-		patterns = append(patterns, path.Join(base, "jest.config.*"), path.Join(base, "babel.config.*"))
+		patterns = append(patterns, path.Join(base, "babel.config.*"))
 		if dir == "." {
 			break
 		}

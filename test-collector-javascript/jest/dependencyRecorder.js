@@ -139,6 +139,15 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
   const generatedDirs = [output]
   const isInput = file => path.isAbsolute(file) && !generatedDirs.some(dir => file === dir || file.startsWith(dir + path.sep))
   const installed = file => file.split(path.sep).includes('node_modules')
+  for (const file of [
+    config.runtime, config.testRunner,
+    config.testEnvironment, config.resolver, config.snapshotResolver,
+    config.globalSetup, config.globalTeardown,
+    globalConfig?.globalSetup, globalConfig?.globalTeardown,
+    ...(config.transform ?? []).map(([, file]) => file),
+  ]) {
+    if (file && isInput(file) && !installed(file)) files.add(file)
+  }
   const add = (file, target) => {
     if (!isInput(file)) return
     // Keep explicit lookups for missing package files, but not installed contents.
@@ -363,7 +372,7 @@ module.exports = (runtime, config, testPath, globalConfig, jestVersion) => {
       test_runner: 'jest',
       test_runner_version: jestVersion,
       runtime_version: process.versions.node,
-      recorder_version: '2',
+      recorder_version: '3',
       test_file: testPath,
       partial_run: Boolean(globalConfig?.testNamePattern),
       globs: [...globs].sort(),
