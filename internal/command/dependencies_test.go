@@ -384,7 +384,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				assert.Contains(t, string(output), "Warning: could not upload test dependencies: "+want+"\n")
 				args, err := os.ReadFile(annotation)
 				require.NoError(t, err)
-				assert.Contains(t, string(args), "--style\nwarning\n--context\nbktest-dependency-upload\n--scope\njob\n")
+				assert.True(t, strings.HasPrefix(string(args), "--style\nwarning\n--context\nbktest-dependency-upload\n**"), "annotate args: %q", args)
 				assert.Contains(t, string(args), "`"+want+"`")
 			} else {
 				assert.NotContains(t, string(output), "could not upload test dependencies")

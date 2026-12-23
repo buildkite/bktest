@@ -42,7 +42,7 @@ Outside Buildkite, `bktest run` records locally without uploading. In Buildkite,
 
 Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes. Set `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1` only on those branches; Test Engine refuses uploads from the others.
 
-If any file passed or failed, bktest sends one map of paths, fingerprints and outcomes after the final attempt. If the upload fails, bktest prints Test Engine's reason in the job log and adds a warning annotation to the job (buildkite-agent v3.112 or later), without changing the exit status. Recording doesn't change which tests run.
+If any file passed or failed, bktest sends one map of paths, fingerprints and outcomes after the final attempt. If the upload fails, bktest prints Test Engine's reason in the job log and adds a warning annotation to the build, without changing the exit status. Recording doesn't change which tests run.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:
