@@ -87,12 +87,19 @@ func canUploadJestDependencies(ctx context.Context, client *api.Client, cfg *con
 			return false
 		}
 	}
-	status, reason, err := client.DependencyUploadEligibility(ctx, token)
+	eligibility, err := client.DependencyUploadEligibility(ctx, token)
+	status, reason := eligibility.StatusCode, eligibility.Reason
 	switch {
 	case err != nil:
 		fmt.Fprintln(os.Stderr, skipped+"could not check upload eligibility.")
 	case status == http.StatusNoContent:
 		return true
+	case status == http.StatusUnauthorized:
+		if eligibility.Message == "" {
+			fmt.Fprintln(os.Stderr, skipped+"upload refused (HTTP 401).")
+		} else {
+			fmt.Fprintf(os.Stderr, "%supload refused (HTTP 401): %q\n", skipped, eligibility.Message)
+		}
 	case status == http.StatusServiceUnavailable && reason == "uploads_disabled":
 		fmt.Fprintln(os.Stderr, skipped+"uploads are temporarily disabled (uploads_disabled).")
 	case status >= 400 && status < 500 && status != http.StatusNotFound:
@@ -105,6 +112,8 @@ func canUploadJestDependencies(ctx context.Context, client *api.Client, cfg *con
 			fix = "enable dependency uploads for your organization"
 		case "scope_not_in_policy":
 			fix = "grant write_test_dependencies to trusted jobs in the suite's OIDC policy"
+		case "shadowed_grant":
+			fix = "move the statement granting write_test_dependencies above broader statements in the suite's OIDC policy"
 		case "not_buildkite_job":
 			fix = "use a Buildkite job OIDC token"
 		case "organization_mismatch":
@@ -113,11 +122,6 @@ func canUploadJestDependencies(ctx context.Context, client *api.Client, cfg *con
 			fix = "contact Buildkite support to re-enable Test Engine for your organization"
 		case "usage_limit":
 			fix = "review your Test Engine plan's test execution limit"
-		case "":
-			if status == http.StatusUnauthorized {
-				printWarning(os.Stderr, skipped+"upload eligibility returned HTTP 401; check the suite's OIDC policy and job token.")
-				return false
-			}
 		}
 		if fix != "" {
 			printWarning(os.Stderr, skipped+"upload refused ("+reason+"); "+fix+".")

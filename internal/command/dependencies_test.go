@@ -304,6 +304,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		env, value        string
 		eligibility       int
 		reason, warning   string
+		message           string
 		preflightToken    string
 	}{
 		{name: "passes on retry", eligibility: 204, retries: 1, response: 202, env: "BUILDKITE_SOURCE", value: "schedule", preflightToken: "startup-token"},
@@ -326,11 +327,12 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		{name: "server detects untrusted source", eligibility: 403, reason: "untrusted_build_source"},
 		{name: "feature disabled", eligibility: 403, reason: "feature_disabled", warning: "enable dependency uploads"},
 		{name: "missing scope", eligibility: 403, reason: "scope_not_in_policy", warning: "grant write_test_dependencies"},
+		{name: "shadowed grant", eligibility: 403, reason: "shadowed_grant", warning: "move the statement granting write_test_dependencies above broader statements"},
 		{name: "wrong token type", eligibility: 403, reason: "not_buildkite_job", warning: "use a Buildkite job OIDC token"},
 		{name: "wrong organization", eligibility: 403, reason: "organization_mismatch", warning: "check the job and suite belong to the same organization"},
 		{name: "opted out", eligibility: 403, reason: "opt_out", warning: "contact Buildkite support"},
 		{name: "usage limit", eligibility: 403, reason: "usage_limit", warning: "test execution limit"},
-		{name: "unauthorized", eligibility: 401, warning: "check the suite's OIDC policy"},
+		{name: "unauthorized", eligibility: 401, message: "Token claims do not match this suite's OIDC policy.\nCheck the policy."},
 		{name: "uploads disabled", eligibility: 503, reason: "uploads_disabled"},
 		{name: "endpoint missing", eligibility: 404},
 		{name: "server error", eligibility: 500},
@@ -378,7 +380,9 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 						return
 					}
 					w.WriteHeader(tc.eligibility)
-					if tc.reason != "" {
+					if tc.message != "" {
+						fmt.Fprintf(w, `{"message":%q}`, tc.message)
+					} else if tc.reason != "" {
 						fmt.Fprintf(w, `{"message":"server explanation","reason":%q}`, tc.reason)
 					}
 					return
@@ -453,6 +457,9 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				}
 				if tc.reason != "" {
 					assert.Contains(t, string(output), tc.reason)
+				}
+				if tc.message != "" {
+					assert.Contains(t, string(output), skipped+` upload refused (HTTP 401): "Token claims do not match this suite's OIDC policy.\nCheck the policy."`+"\n")
 				}
 			}
 			if tc.response >= 400 {

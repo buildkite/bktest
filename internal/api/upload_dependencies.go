@@ -10,30 +10,35 @@ import (
 	"strings"
 )
 
-func (c *Client) DependencyUploadEligibility(ctx context.Context, token string) (status int, reason string, err error) {
+type DependencyEligibility struct {
+	StatusCode int    `json:"-"`
+	Reason     string `json:"reason"`
+	Message    string `json:"message"`
+}
+
+func (c *Client) DependencyUploadEligibility(ctx context.Context, token string) (DependencyEligibility, error) {
 	url := strings.TrimRight(c.UploadBaseURL, "/") + "/v1/dependencies/eligibility"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return 0, "", err
+		return DependencyEligibility{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	client := *c.httpClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, "", err
+		return DependencyEligibility{}, err
 	}
 	defer resp.Body.Close()
-	status = resp.StatusCode
+	var eligibility DependencyEligibility
+	status := resp.StatusCode
 	if (status >= 400 && status < 500 && status != http.StatusNotFound) || status == http.StatusServiceUnavailable {
-		var refusal struct {
-			Reason string `json:"reason"`
-		}
-		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&refusal) == nil {
-			reason = refusal.Reason
+		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&eligibility) != nil {
+			eligibility = DependencyEligibility{}
 		}
 	}
-	return status, reason, ctx.Err()
+	eligibility.StatusCode = status
+	return eligibility, ctx.Err()
 }
 
 // UploadDependencies sends one gzip member. Retrying a POST can store a duplicate map.
