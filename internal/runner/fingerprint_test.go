@@ -271,5 +271,41 @@ func TestFingerprintJestExtraGlobals(t *testing.T) {
 	assert.NotContains(t, FingerprintDependencies(root, keys), "env:TZ")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TZ,TEST_MODE")
 	a = r.FingerprintJestDependencies(root)["a"]
+	assert.Empty(t, a.IncompleteReasons())
+	assert.Equal(t, after, a.Fingerprints)
+	assert.Equal(t, after, FingerprintDependencies(root, keys))
+
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TZ=UTC")
+	a = r.FingerprintJestDependencies(root)["a"]
 	assert.Equal(t, []string{"unreadable_dependency"}, a.IncompleteReasons())
+
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES", "configs")
+	a = r.FingerprintJestDependencies(root)["a"]
+	assert.Equal(t, []string{"unreadable_dependency"}, a.IncompleteReasons())
+	assert.NotContains(t, a.Fingerprints, "file:configs")
+
+	t.Run("new inputs from a workspace", func(t *testing.T) {
+		root := t.TempDir()
+		web := filepath.Join(root, "packages", "web")
+		require.NoError(t, os.MkdirAll(web, 0755))
+		t.Chdir(web)
+		t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES", "packages/web/.env.test\n**/fixture.json")
+		a := r.FingerprintJestDependencies(root)["a"]
+		require.Empty(t, a.IncompleteReasons())
+		const file, glob = "file:packages/web/.env.test", "glob-content:**/fixture.json"
+		keys := []string{file, glob}
+		before := map[string]string{file: "absent", glob: emptyBlob}
+		assert.Equal(t, before, map[string]string{file: a.Fingerprints[file], glob: a.Fingerprints[glob]})
+		for _, name := range []string{".git", "node_modules"} {
+			require.NoError(t, os.Mkdir(filepath.Join(root, name), 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(root, name, "fixture.json"), nil, 0600))
+		}
+		assert.Equal(t, before, FingerprintDependencies(root, keys))
+		require.NoError(t, os.WriteFile(".env.test", nil, 0600))
+		require.NoError(t, os.WriteFile("fixture.json", nil, 0600))
+		after := FingerprintDependencies(root, keys)
+		assert.Equal(t, emptyBlob, after[file])
+		assert.NotEqual(t, before[glob], after[glob])
+	})
 }

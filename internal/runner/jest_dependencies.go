@@ -102,11 +102,15 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	}
 	keys = uniqueInputs(append(keys, extra...))
 	values := s.values(keys)
+	unreadableExtra := false
 	for _, key := range extra {
-		if values[key] == "" {
-			fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV")
-			break
+		if values[key] == "" || values[key] == "directory" {
+			delete(values, key)
+			unreadableExtra = true
 		}
+	}
+	if unreadableExtra {
+		fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV. Use a glob for directory contents.")
 	}
 	return values, len(values) == len(keys)
 }

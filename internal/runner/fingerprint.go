@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"drjosh.dev/zzglob"
@@ -53,9 +54,11 @@ type snapshot struct {
 
 func newSnapshot(root string) *snapshot {
 	repo, _ := os.OpenRoot(root) // An unavailable checkout yields no answers.
+	globalEnv := strings.FieldsFunc(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV"), func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
 	return &snapshot{
-		repo: repo, cache: make(map[string]string),
-		globalEnv: strings.Fields(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV")),
+		repo: repo, cache: make(map[string]string), globalEnv: globalEnv,
 	}
 }
 

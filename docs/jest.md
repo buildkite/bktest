@@ -56,13 +56,13 @@ export BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES='.env.test
 export BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV='TZ'
 ```
 
-List one file or [glob](https://github.com/DrJosh9000/zzglob?tab=readme-ov-file#pattern-syntax) per line, relative to the checkout root. For a `.env.test` inside a project, list `packages/web/.env.test`, even if Jest runs from `packages/web`. Globs skip `.git` and `node_modules`. Missing files and globs with no matches are valid inputs, so bktest can detect when those files appear.
+List one file or [glob](https://github.com/DrJosh9000/zzglob?tab=readme-ov-file#pattern-syntax) per line, relative to the checkout root. Spaces within a line are part of the path. For a `.env.test` inside a project, list `packages/web/.env.test`, even if Jest runs from `packages/web`. To track a directory's contents, use a glob such as `fixtures/**`. Globs skip `.git` and `node_modules`. Missing files and globs with no matches are valid inputs, so bktest can detect when those files appear.
 
-Separate environment variable names with spaces, such as `TZ NODE_ENV`. **Do not list secrets** in either setting. bktest uploads names and fingerprints. It does not upload environment values, but the hashes do not protect guessable values.
+Separate environment variable names with commas or whitespace, such as `TZ,NODE_ENV` or `TZ NODE_ENV`. **Do not list secrets** in either setting. bktest uploads names and fingerprints. It does not upload environment values, but the hashes do not protect guessable values.
 
 Set the same environment list and values for recording and planning. `bktest run` plans in the same job. With a separate `bktest plan` step, a missing list entry or a different value counts as changed. An unset variable differs from one set to an empty string.
 
-Adding an input does not invalidate older records. Test Engine can still skip a test based on a matching record from the last seven days that does not include the new input. Run the full suite when adding an input if you need every test to run immediately.
+Adding an input does not invalidate older records. A full run forces every test to run in that build, but later builds can still skip tests based on matching records that lack the new input. Keep running the full suite until those records expire if you need to prevent such skips. Each record expires seven days after it was written.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:
