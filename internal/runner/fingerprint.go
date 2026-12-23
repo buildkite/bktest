@@ -117,6 +117,20 @@ func (s *snapshot) fingerprint(key string) string {
 	case "glob":
 		id, _ := s.glob(name)
 		return id
+	case "glob-content":
+		id, matches := s.glob(name)
+		if id == "" {
+			return ""
+		}
+		var listing strings.Builder
+		for _, match := range matches {
+			id := s.lookup("file:" + match)
+			if id == "" {
+				return ""
+			}
+			fmt.Fprintf(&listing, "%s\x00%s\n", match, id)
+		}
+		return gitBlobID(strings.NewReader(listing.String()), int64(listing.Len()))
 	default:
 		return ""
 	}
