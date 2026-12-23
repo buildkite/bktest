@@ -304,8 +304,9 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		env, value        string
 		eligibility       int
 		reason, warning   string
+		preflightToken    string
 	}{
-		{name: "passes on retry", eligibility: 204, retries: 1, response: 202, env: "BUILDKITE_SOURCE", value: "schedule"},
+		{name: "passes on retry", eligibility: 204, retries: 1, response: 202, env: "BUILDKITE_SOURCE", value: "schedule", preflightToken: "startup-token"},
 		{name: "rejection preserves failure", eligibility: 204, response: 403},
 		{name: "outage preserves success", eligibility: 204, retries: 1, response: 503},
 		{name: "all skipped", eligibility: 204, env: "JEST_REPORT_MODE", value: "skipped"},
@@ -356,7 +357,11 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				if r.URL.Path == "/upload/v1/dependencies/eligibility" {
 					checks++
 					assert.Equal(t, "GET", r.Method)
-					assert.Equal(t, "Bearer mocktoken", r.Header.Get("Authorization"))
+					token := tc.preflightToken
+					if token == "" {
+						token = "mocktoken"
+					}
+					assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
 					switch tc.eligibility {
 					case -1:
 						select {
@@ -399,6 +404,10 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				ServerBaseURL: server.URL, UploadBaseURL: server.URL + "/upload/", Identifier: "plan", Parallelism: 1,
 				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
 				OIDC: os.Getenv("BUILDKITE_TEST_ENGINE_OIDC") == "true", BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
+			}
+			if tc.preflightToken != "" {
+				cfg.UploadToken = tc.preflightToken
+				cfg.UploadTokenIsOIDC = true
 			}
 			err := Run(t.Context(), cfg, "tests.txt")
 			server.Close()

@@ -78,10 +78,14 @@ func canUploadJestDependencies(ctx context.Context, client *api.Client, cfg *con
 	const skipped = "Skipping Jest dependency recording: "
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	token, err := cfg.RequestOIDCToken(ctx)
-	if err != nil || token == "" {
-		fmt.Fprintln(os.Stderr, skipped+"could not get a Buildkite job OIDC token to check upload eligibility.")
-		return false
+	token := cfg.UploadToken
+	if !cfg.UploadTokenIsOIDC {
+		var err error
+		token, err = cfg.RequestOIDCToken(ctx)
+		if err != nil || token == "" {
+			fmt.Fprintln(os.Stderr, skipped+"could not get a Buildkite job OIDC token to check upload eligibility.")
+			return false
+		}
 	}
 	status, reason, err := client.DependencyUploadEligibility(ctx, token)
 	switch {
