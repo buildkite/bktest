@@ -10,6 +10,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestJestDependenciesWithoutFreshReport(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
+	require.NoError(t, os.WriteFile("run.js", []byte(`
+const fs = require('fs'), path = require('path')
+const file = path.resolve('example.spec.js')
+const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
+fs.mkdirSync(dir, {recursive: true})
+fs.writeFileSync(path.join(dir, 'example.json'), JSON.stringify({version: 1, test_file: file, partial_run: false}))
+if (process.env.FAIL) process.exit(1)
+fs.writeFileSync(process.argv[2], JSON.stringify({testResults: [{name: file, status: 'passed',
+  assertionResults: [{title: 'example', status: 'passed'}]}]}))
+`), 0600))
+	j := NewJest(RunnerConfig{TestCommand: "node run.js {{resultPath}}", ResultPath: "report.json"})
+	cases := []plan.TestCase{{Path: "example.spec.js"}}
+	file := filepath.Join(root, "example.spec.js")
+
+	passing := NewRunResult(nil)
+	require.NoError(t, j.Run(passing, cases, false))
+	require.Equal(t, TestStatusPassed, passing.Dependencies[file].Result)
+
+	t.Setenv("FAIL", "1")
+	failed := NewRunResult(nil)
+	require.Error(t, j.Run(failed, cases, false))
+	assert.Equal(t, RunStatusUnknown, failed.Status())
+	require.Contains(t, failed.Dependencies, file)
+	assert.Equal(t, TestStatusUnknown, failed.Dependencies[file].Result)
+	assert.Contains(t, failed.Dependencies[file].IncompleteReasons(), "no_record")
+}
+
 func TestJestDependencyMutedFailures(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
