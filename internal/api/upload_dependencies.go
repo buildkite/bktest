@@ -3,7 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -23,8 +25,20 @@ func (c *Client) UploadDependencies(ctx context.Context, token string, body []by
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("dependency upload returned %s", resp.Status)
+	if resp.StatusCode == http.StatusAccepted {
+		return nil
 	}
-	return nil
+	var refusal struct {
+		Message string `json:"message"`
+		Code    string `json:"code"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&refusal)
+	msg := "dependency upload returned " + resp.Status
+	if refusal.Message != "" {
+		msg += ": " + refusal.Message
+	}
+	if refusal.Code != "" {
+		msg += " (" + refusal.Code + ")"
+	}
+	return errors.New(msg)
 }

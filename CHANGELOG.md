@@ -4,6 +4,7 @@
 - Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs. The summary shows how many tests Test Engine selected for each reason.
 - Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders.
 - Fix stale test results and Jest dependency records when a test command exits without writing a new report. If the report path is a symlink, `bktest run` warns and leaves it in place.
+- Show why a [Jest dependency upload](./docs/jest.md#upload-dependencies) failed: print Test Engine's reason in the job log and add a warning annotation to the build.
 - Track nested Jest configs and TypeScript configs as shared dependencies so changes can rerun affected suites.
 
 ## 3.10.0 - 2026-12-17
