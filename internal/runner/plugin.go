@@ -119,7 +119,8 @@ func (p *PluginRunner) ClearResultFile() error {
 	}
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: %q is a symlink; point bktest directly at the report file", ErrClearResultFile, path)
+			fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: report path %q is a symlink; leaving it in place. Point bktest directly at the report file to avoid stale results.\n", path)
+			return nil
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%w: %q is not a regular file", ErrClearResultFile, path)

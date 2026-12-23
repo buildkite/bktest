@@ -526,15 +526,17 @@ func TestRun_VitestRetryExitZeroWithRemainingFailures(t *testing.T) {
 	}
 }
 
-func TestRunDoesNotUploadReportWhenRetryCleanupFails(t *testing.T) {
+func TestRunRetriesWithSymlinkedReport(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	report := fmt.Sprintf(`{"testResults":[{"name":%q,"assertionResults":[{"status":"failed","title":"fails"}]}]}`, filepath.Join(dir, "a.spec.js"))
 	require.NoError(t, os.WriteFile("first.json", []byte(report), 0600))
+	passed := strings.Replace(report, `"failed"`, `"passed"`, 1)
+	require.NoError(t, os.WriteFile("retry.json", []byte(passed), 0600))
 	testRunner := runner.NewVitest(runner.RunnerConfig{
 		ResultPath:       "report.json",
 		TestCommand:      `sh -c 'ln -s first.json "$1"' sh {{resultPath}}`,
-		RetryTestCommand: `sh -c 'touch retry-ran' sh {{resultPath}} {{testNamePattern}}`,
+		RetryTestCommand: `sh -c 'test -L "$1" && test -f "$1" && cp retry.json "$1"' sh {{resultPath}} {{testNamePattern}}`,
 	})
 	var uploads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -547,13 +549,16 @@ func TestRunDoesNotUploadReportWhenRetryCleanupFails(t *testing.T) {
 	cfg := &config.Config{TestRunner: "vitest", UploadResults: true, UploadToken: "test-token"}
 	cases := []plan.TestCase{{Path: "a.spec.js"}}
 	var timeline []api.Timeline
+	getStderr := captureStderr(t)
 
 	_, err := runTestsWithRetry(t.Context(), client, cfg, testRunner, &cases, 2, nil, &timeline, false, false)
 
-	require.ErrorContains(t, err, `"report.json" is a symlink`)
-	assert.EqualValues(t, 1, uploads.Load())
-	assert.NoFileExists(t, "retry-ran")
-	assert.Len(t, timeline, 4)
+	assert.Contains(t, getStderr(), `Warning: report path "report.json" is a symlink`)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, uploads.Load())
+	got, err := os.ReadFile("first.json")
+	require.NoError(t, err)
+	assert.Equal(t, passed, string(got))
 }
 
 func TestRun_PlaywrightSkippedTests(t *testing.T) {
