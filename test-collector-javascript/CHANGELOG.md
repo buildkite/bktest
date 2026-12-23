@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
+- Jest: record local modules named in Jest config for runtimes, test runners, environments, global setup and teardown, transforms and resolvers.
 
 ## 1.17.0
 
