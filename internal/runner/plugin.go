@@ -118,6 +118,9 @@ func (p *PluginRunner) ClearResultFile() error {
 		return nil
 	}
 	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %q is a symlink; point bktest directly at the report file", ErrClearResultFile, path)
+		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%w: %q is not a regular file", ErrClearResultFile, path)
 		}

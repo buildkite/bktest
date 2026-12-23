@@ -160,6 +160,37 @@ func consumeTestLeases(t *testing.T, cfg config.Config, leases [][]api.LeaseAtte
 	return completed, uploads, err
 }
 
+func TestPoolConsumeDoesNotUploadReportWhenCleanupFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("previous.json", []byte(`{"testResults":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("previous.json", "report.json"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.New()
+	cfg.TestRunner, cfg.ResultPath = "jest", "report.json"
+	cfg.TestCommand = `sh -c 'touch ran' sh {{resultPath}}`
+	leases := [][]api.LeaseAttempt{{{
+		ID: "a", SelectorType: "test_plan_test_case_v1", Selector: plan.TestCase{Format: plan.TestCaseFormatSelector, Value: "a.test.js"},
+	}}}
+
+	completed, uploads, err := consumeTestLeases(t, cfg, leases, "", 0)
+
+	if want := []api.AttemptResult{{AttemptID: "a", Result: "errored"}}; err == nil || !reflect.DeepEqual(completed["lease-1"], want) {
+		t.Errorf("completed=%v err=%v, want errored lease", completed, err)
+	}
+	if uploads != 0 {
+		t.Errorf("uploads=%d, want 0", uploads)
+	}
+	if _, err := os.Stat("ran"); !os.IsNotExist(err) {
+		t.Errorf("test command ran: stat marker: %v", err)
+	}
+	if target, err := os.Readlink("report.json"); err != nil || target != "previous.json" {
+		t.Errorf("report link target=%q err=%v, want previous.json", target, err)
+	}
+}
+
 func TestPoolConsumeVitest(t *testing.T) {
 	vitest, err := filepath.Abs(filepath.Join("..", "runner", "testdata", "node_modules", ".bin", "vitest"))
 	if err != nil {

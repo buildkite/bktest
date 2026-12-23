@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -509,6 +510,9 @@ func TestRun_VitestRetryExitZeroWithRemainingFailures(t *testing.T) {
 				ServerBaseURL: server.URL, Identifier: "plan", OrganizationSlug: "org", SuiteSlug: "suite", Parallelism: 1,
 			}
 			err := Run(context.Background(), cfg, "")
+			if tc.status == "missing" {
+				require.NoFileExists(t, cfg.ResultPath)
+			}
 			// A retry that exits zero is not proof that a failed test passed.
 			if tc.status == "passed" || tc.muted {
 				require.NoError(t, err)
@@ -520,6 +524,36 @@ func TestRun_VitestRetryExitZeroWithRemainingFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunDoesNotUploadReportWhenRetryCleanupFails(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	report := fmt.Sprintf(`{"testResults":[{"name":%q,"assertionResults":[{"status":"failed","title":"fails"}]}]}`, filepath.Join(dir, "a.spec.js"))
+	require.NoError(t, os.WriteFile("first.json", []byte(report), 0600))
+	testRunner := runner.NewVitest(runner.RunnerConfig{
+		ResultPath:       "report.json",
+		TestCommand:      `sh -c 'ln -s first.json "$1"' sh {{resultPath}}`,
+		RetryTestCommand: `sh -c 'touch retry-ran' sh {{resultPath}} {{testNamePattern}}`,
+	})
+	var uploads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/uploads", r.URL.Path)
+		uploads.Add(1)
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+	client := api.NewClient(api.ClientConfig{UploadBaseURL: server.URL})
+	cfg := &config.Config{TestRunner: "vitest", UploadResults: true, UploadToken: "test-token"}
+	cases := []plan.TestCase{{Path: "a.spec.js"}}
+	var timeline []api.Timeline
+
+	_, err := runTestsWithRetry(t.Context(), client, cfg, testRunner, &cases, 2, nil, &timeline, false, false)
+
+	require.ErrorContains(t, err, `"report.json" is a symlink`)
+	assert.EqualValues(t, 1, uploads.Load())
+	assert.NoFileExists(t, "retry-ran")
+	assert.Len(t, timeline, 4)
 }
 
 func TestRun_PlaywrightSkippedTests(t *testing.T) {
