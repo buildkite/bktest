@@ -162,13 +162,13 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	}
 	assert.Equal(t, "absent", before["file:pnpm-lock.yaml"])
 	assert.Equal(t, emptyBlob, before["glob:babel.config.*"])
-	const jestGlob = `glob:packages/\[app\]/jest.config.*`
+	const jestGlob = "glob:**/jest.config.*"
 	require.NotEmpty(t, before[jestGlob])
 	keys := slices.Collect(maps.Keys(before))
 	assert.Equal(t, before, FingerprintDependencies(root, keys))
 
 	require.NoError(t, os.Mkdir("src", 0755))
-	for _, name := range []string{".babelrc", ".babelignore"} {
+	for _, name := range []string{".babelrc", ".babelignore", "jest.config.base.js", "tsconfig.test.json"} {
 		file := "src/" + name
 		require.NoError(t, os.WriteFile(file, nil, 0600))
 		assert.NotEqual(t, before, FingerprintDependencies(root, keys), file)

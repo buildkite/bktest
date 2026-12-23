@@ -17,13 +17,21 @@ test('records sandbox inputs separately for each Jest file, including cached and
   const config = {
     rootDir: cwd,
     runtime: require.resolve('../jest/runtime'),
+    testEnvironment: '<rootDir>/environment.js',
+    globalTeardown: '<rootDir>/global-teardown.js',
+    resolver: '<rootDir>/resolver.js',
+    snapshotResolver: '<rootDir>/snapshot-resolver.js',
     setupFiles: ['<rootDir>/setup.js'],
     moduleNameMapper: { '^alias$': '<rootDir>/mapped', '^local/(.*)$': ['./first/$1', './second/$1'] },
     moduleDirectories: ['node_modules', 'lib', '<rootDir>/first', '<rootDir>/second'],
-    transform: {},
+    transform: {
+      '\\.js$': ['<rootDir>/transform.js', { marker: true }],
+      '\\.ts$': '<rootDir>/node_modules/local-transform',
+    },
   }
   const run = (enabled, ...args) => {
-    const result = spawnSync(process.execPath, [jestBin, '--runInBand', '--config', JSON.stringify(config), ...args], {
+    const rootConfig = { rootDir: cwd, globalSetup: '<rootDir>/../root-setup.js', projects: [config] }
+    const result = spawnSync(process.execPath, [jestBin, '--runInBand', '--config', JSON.stringify(rootConfig), ...args], {
       cwd, encoding: 'utf8', env: {
         ...process.env, BUILDKITE_TEST_COLLECTOR_OTEL_SETTINGS: undefined,
         BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: enabled,
@@ -36,6 +44,19 @@ test('records sandbox inputs separately for each Jest file, including cached and
   const records = () => fs.readdirSync(output).map(file => JSON.parse(fs.readFileSync(path.join(output, file))))
   try {
     const fixtures = {
+      'environment.js': `module.exports = require(${JSON.stringify(require.resolve('jest-environment-node'))}).TestEnvironment`,
+      'node_modules/local-transform/index.js': 'exports.process = code => ({ code })',
+      '../root-setup.js': 'module.exports = () => {}',
+      'global-teardown.js': 'module.exports = () => {}',
+      'resolver.js': 'module.exports = (request, options) => options.defaultResolver(request, options)',
+      'snapshot-resolver.js': `
+        const path = require('path')
+        module.exports = {
+          resolveSnapshotPath: (test, ext) => path.join(path.dirname(test), '__snapshots__', path.basename(test) + ext),
+          resolveTestPath: (snapshot, ext) => path.join(path.dirname(path.dirname(snapshot)), path.basename(snapshot, ext)),
+          testPathForConsistencyCheck: path.join('src', 'example.test.js'),
+        }`,
+      'transform.js': 'exports.process = code => ({ code })',
       'setup.js': `jest.mock('./factory', () => 42); require('shared')`,
       'factory.js': 'throw Error()',
       'second/shared/index.js': 'module.exports = 1',
@@ -113,11 +134,16 @@ test('records sandbox inputs separately for each Jest file, including cached and
         test_runner: 'jest',
         test_runner_version: version,
         runtime_version: process.versions.node,
-        recorder_version: '2',
+        recorder_version: '3',
         partial_run: false,
         files: expect.arrayContaining([record.test_file, full('setup.js'), full('factory.js'), full('second/shared/index.js')]),
         globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('__mocks__/factory{,.*}')]),
       })
+      expect(record.files).toEqual(expect.arrayContaining([
+        'environment.js', '../root-setup.js', 'global-teardown.js',
+        'resolver.js', 'snapshot-resolver.js', 'transform.js',
+      ].map(full)))
+      expect(record.files).not.toContain(full('node_modules/local-transform/index.js'))
       expect(record.globs).not.toContain(glob('**/__mocks__/**'))
       expect(record).not.toHaveProperty('absent')
       expect(record).not.toHaveProperty('always_run')

@@ -34,7 +34,7 @@ For `npx jest` and `jest`, bktest supplies the collector runtime unless any proj
 
 The collector writes one JSON record per test file to `<rootDir>/tmp/jest-depmap/records`. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change the directory. Start each run with an empty directory and keep full records when `--testNamePattern` retries produce partial ones.
 
-The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel and Jest configuration as shared inputs in bktest. Run the full suite when either changes, including `babel.config.*`, `**/.babelrc*`, `**/.babelignore`, `jest.config.*` and the `jest` field in `package.json`.
+bktest treats `**/jest.config.*`, `**/tsconfig*.json`, Babel config files and package manifests as shared inputs. The collector records local modules named in Jest's configuration for the test environment, global setup and teardown, transforms, resolver and snapshot resolver. It doesn't track files these modules or config files load outside Jest's test sandbox. Run the full suite when those untracked files change.
 
 ### Upload dependencies
 
