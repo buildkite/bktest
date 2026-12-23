@@ -58,13 +58,15 @@ func configureJestRecording(cfg *config.Config) {
 		return
 	}
 	// Outside Buildkite, keep recording locally without requiring job credentials.
-	if cfg.JobID == "" && os.Getenv("BUILDKITE") != "true" {
-		return
-	}
+	local := cfg.JobID == "" && os.Getenv("BUILDKITE") != "true"
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	if cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false") {
+	upload := cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
+		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
+	if local || upload {
+		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
+			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
+		}
 		return
 	}
 	if cfg.TestProcessEnv == nil {
