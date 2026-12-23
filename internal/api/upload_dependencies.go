@@ -10,35 +10,54 @@ import (
 	"strings"
 )
 
-type DependencyEligibility struct {
+type DependencyRefusal struct {
 	StatusCode int    `json:"-"`
 	Reason     string `json:"reason"`
 	Message    string `json:"message"`
 }
 
-func (c *Client) DependencyUploadEligibility(ctx context.Context, token string) (DependencyEligibility, error) {
+func (r *DependencyRefusal) Error() string {
+	if r.Reason == "" {
+		return fmt.Sprintf("upload refused (HTTP %d): %q", r.StatusCode, r.Message)
+	}
+	return fmt.Sprintf("upload refused (%s)", r.Reason)
+}
+
+// CheckDependencyUpload returns nil when Test Engine would accept this job's dependency upload.
+func (c *Client) CheckDependencyUpload(ctx context.Context, token string) error {
 	url := strings.TrimRight(c.UploadBaseURL, "/") + "/v1/dependencies/eligibility"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return DependencyEligibility{}, err
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	client := *c.httpClient
+	// The auth transport would add the API token back after a redirect strips Authorization.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return DependencyEligibility{}, err
+		return err
 	}
 	defer resp.Body.Close()
-	var eligibility DependencyEligibility
 	status := resp.StatusCode
+	if status == http.StatusNoContent {
+		return nil
+	}
+
+	refusal := DependencyRefusal{StatusCode: status}
 	if (status >= 400 && status < 500 && status != http.StatusNotFound) || status == http.StatusServiceUnavailable {
-		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&eligibility) != nil {
-			eligibility = DependencyEligibility{}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&refusal); err != nil {
+			refusal = DependencyRefusal{StatusCode: status}
 		}
 	}
-	eligibility.StatusCode = status
-	return eligibility, ctx.Err()
+	if status == http.StatusUnauthorized {
+		refusal.Reason = ""
+		return &refusal
+	}
+	if refusal.Reason != "" && (status != http.StatusServiceUnavailable || refusal.Reason == "uploads_disabled") {
+		return &refusal
+	}
+	return fmt.Errorf("eligibility check returned %s", resp.Status)
 }
 
 // UploadDependencies sends one gzip member. Retrying a POST can store a duplicate map.

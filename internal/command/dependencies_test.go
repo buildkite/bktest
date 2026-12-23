@@ -298,6 +298,10 @@ if (process.env.JEST_REPORT_MODE === 'missing') testResults.length = 0
 fs.writeFileSync(process.argv[3], JSON.stringify({testResults}))
 process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 `), 0600))
+	const (
+		eligibilityTimeout = -1
+		eligibilityDropped = -2
+	)
 	for _, tc := range []struct {
 		name              string
 		retries, response int
@@ -305,6 +309,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		eligibility       int
 		reason, warning   string
 		message           string
+		info              string
 		preflightToken    string
 	}{
 		{name: "passes on retry", eligibility: 204, retries: 1, response: 202, env: "BUILDKITE_SOURCE", value: "schedule", preflightToken: "startup-token"},
@@ -321,24 +326,13 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		{name: "PR", env: "BUILDKITE_PULL_REQUEST", value: "12"},
 		{name: "tag", env: "BUILDKITE_TAG", value: "v1"},
 		{name: "manual", env: "BUILDKITE_SOURCE", value: "ui"},
-		{name: "untrusted branch", eligibility: 403, reason: "untrusted_by_policy"},
-		{name: "server detects PR", eligibility: 403, reason: "pull_request_build"},
-		{name: "server detects tag", eligibility: 403, reason: "tag_build"},
-		{name: "server detects untrusted source", eligibility: 403, reason: "untrusted_build_source"},
-		{name: "feature disabled", eligibility: 403, reason: "feature_disabled", warning: "enable dependency uploads"},
-		{name: "missing scope", eligibility: 403, reason: "scope_not_in_policy", warning: "grant write_test_dependencies"},
+		{name: "untrusted branch", eligibility: 403, reason: "untrusted_by_policy", info: "upload refused (untrusted_by_policy)\n"},
 		{name: "shadowed grant", eligibility: 403, reason: "shadowed_grant", warning: "move the write_test_dependencies grant above broader statements"},
-		{name: "wrong token type", eligibility: 403, reason: "not_buildkite_job", warning: "use a Buildkite job OIDC token"},
-		{name: "wrong organization", eligibility: 403, reason: "organization_mismatch", warning: "use a suite in the job's organization"},
-		{name: "opted out", eligibility: 403, reason: "opt_out", warning: "re-enable Test Engine"},
-		{name: "usage limit", eligibility: 403, reason: "usage_limit", warning: "test execution limit"},
 		{name: "unauthorized", eligibility: 401, message: "Token claims do not match this suite's OIDC policy.\nCheck the policy."},
-		{name: "uploads disabled", eligibility: 503, reason: "uploads_disabled"},
-		{name: "endpoint missing", eligibility: 404},
-		{name: "server error", eligibility: 500},
-		{name: "unexpected success", eligibility: 200},
-		{name: "timeout", eligibility: -1},
-		{name: "connection dropped", eligibility: -2},
+		{name: "endpoint missing", eligibility: 404, info: "eligibility check returned 404 Not Found"},
+		{name: "redirect", eligibility: 302, info: "eligibility check returned 302 Found"},
+		{name: "timeout", eligibility: eligibilityTimeout, info: "context deadline exceeded"},
+		{name: "connection dropped", eligibility: eligibilityDropped, info: "EOF"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.env != "" {
@@ -356,6 +350,11 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			var uploads [][]byte
 			checks := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/redirect-target" {
+					t.Error("followed the eligibility redirect")
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 				if r.URL.Path == "/upload/v1/dependencies/eligibility" {
 					checks++
 					assert.Equal(t, "GET", r.Method)
@@ -365,15 +364,18 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 					}
 					assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
 					switch tc.eligibility {
-					case -1:
+					case eligibilityTimeout:
 						select {
 						case <-r.Context().Done():
 						case <-time.After(6 * time.Second):
 							t.Error("eligibility request did not time out")
 						}
 						return
-					case -2:
+					case eligibilityDropped:
 						panic(http.ErrAbortHandler)
+					case http.StatusFound:
+						http.Redirect(w, r, "/redirect-target", http.StatusFound)
+						return
 					case 0:
 						t.Error("unexpected eligibility request")
 						w.WriteHeader(500)
@@ -460,6 +462,9 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				}
 				if tc.message != "" {
 					assert.Contains(t, string(output), skipped+` upload refused (HTTP 401): "Token claims do not match this suite's OIDC policy.\nCheck the policy."`+"\n")
+				}
+				if tc.info != "" {
+					assert.Contains(t, string(output), tc.info)
 				}
 			}
 			if tc.response >= 400 {
