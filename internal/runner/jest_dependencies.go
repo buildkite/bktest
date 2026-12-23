@@ -45,40 +45,64 @@ type FingerprintedReceipt struct {
 // Match the Jest recorder's escaping of literal path components.
 var globLiteral = regexp.MustCompile(`[\\*?\[\]{}~]`)
 
-// Jest can load config before the recorder starts. Include the working directory
-// and its ancestors up to the checkout root, where a workspace may share a lockfile.
 func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if s.repo == nil {
 		return nil, false
 	}
+	keys := []string{"runtime:node"}
+	var extra []string
+	for _, name := range s.globalEnv {
+		extra = append(extra, "env:"+name)
+	}
+	if files := strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")); files != "" {
+		for line := range strings.SplitSeq(files, "\n") {
+			name := strings.TrimSpace(line)
+			if name == "" {
+				continue
+			}
+			name = strings.TrimPrefix(name, "./")
+			if globLiteral.MatchString(name) {
+				extra = append(extra, "glob-content:"+name)
+			} else {
+				extra = append(extra, "file:"+name)
+			}
+		}
+	} else {
+		defaults := s.defaultJestFileKeys(root)
+		if defaults == nil {
+			return nil, false
+		}
+		keys = append(keys, defaults...)
+	}
+	keys = uniqueInputs(append(keys, extra...))
+	values := s.values(keys)
+	unreadableExtra := false
+	for _, key := range extra {
+		if values[key] == "" || values[key] == "directory" {
+			delete(values, key)
+			unreadableExtra = true
+		}
+	}
+	if unreadableExtra {
+		fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV. Use a glob for directory contents.")
+	}
+	return values, len(values) == len(keys)
+}
+
+// Jest can load config before the recorder starts. Include the working directory
+// and its ancestors up to the checkout root, where a workspace may share a lockfile.
+func (s *snapshot) defaultJestFileKeys(root string) []string {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	dir, err := filepath.Rel(root, cwd)
 	if err != nil || !filepath.IsLocal(dir) {
 		dir = "."
 	}
 	keys := []string{
-		"runtime:node",
 		"glob-content:**/jest.config{,.*}.{js,ts,mjs,cjs,mts,cts,json}",
 		"glob-content:**/tsconfig*.json",
-	}
-	var extra []string
-	for _, name := range s.globalEnv {
-		extra = append(extra, "env:"+name)
-	}
-	for line := range strings.SplitSeq(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES"), "\n") {
-		name := strings.TrimSpace(line)
-		if name == "" {
-			continue
-		}
-		name = strings.TrimPrefix(name, "./")
-		if globLiteral.MatchString(name) {
-			extra = append(extra, "glob-content:"+name)
-		} else {
-			extra = append(extra, "file:"+name)
-		}
 	}
 	// Babel also resolves configuration relative to each transformed source file.
 	patterns := []string{"**/.babelrc*", "**/.babelignore"}
@@ -104,19 +128,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 			keys = append(keys, "file:"+match)
 		}
 	}
-	keys = uniqueInputs(append(keys, extra...))
-	values := s.values(keys)
-	unreadableExtra := false
-	for _, key := range extra {
-		if values[key] == "" || values[key] == "directory" {
-			delete(values, key)
-			unreadableExtra = true
-		}
-	}
-	if unreadableExtra {
-		fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV. Use a glob for directory contents.")
-	}
-	return values, len(values) == len(keys)
+	return keys
 }
 
 // FingerprintJestDependencies snapshots the merged receipts after the last

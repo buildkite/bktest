@@ -139,6 +139,10 @@ func TestFingerprintJestPaths(t *testing.T) {
 }
 
 func TestFingerprintJestGlobals(t *testing.T) {
+	const filesSetting = "BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES"
+	t.Setenv(filesSetting, "")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV", "TZ")
+	t.Setenv("TZ", "UTC")
 	root := t.TempDir()
 	project := filepath.Join(root, "packages", "[app]")
 	require.NoError(t, os.MkdirAll(project, 0755))
@@ -166,6 +170,28 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	require.NotEmpty(t, before[jestGlob])
 	keys := slices.Collect(maps.Keys(before))
 	assert.Equal(t, before, FingerprintDependencies(root, keys))
+
+	t.Run("override replaces only shared file defaults", func(t *testing.T) {
+		t.Setenv(filesSetting, " \n\t ")
+		assert.Equal(t, before, r.FingerprintJestDependencies(root)["b"].Fingerprints)
+
+		t.Setenv(filesSetting, ".env.test")
+		overridden := r.FingerprintJestDependencies(root)
+		b := overridden["b"]
+		require.NotEmpty(t, before["runtime:node"])
+		require.NotEmpty(t, before["env:TZ"])
+		expected := map[string]string{
+			"runtime:node": before["runtime:node"], "env:TZ": before["env:TZ"], "file:.env.test": "absent",
+		}
+		assert.Empty(t, b.IncompleteReasons())
+		assert.Equal(t, expected, b.Fingerprints)
+		expected["file:packages/[app]/package.json"] = emptyBlob
+		assert.Equal(t, expected, overridden["a"].Fingerprints)
+
+		t.Setenv(filesSetting, "different.txt")
+		assert.Equal(t, expected, FingerprintDependencies(root, slices.Collect(maps.Keys(expected))))
+		assert.Equal(t, before, FingerprintDependencies(root, keys))
+	})
 
 	require.NoError(t, os.Mkdir("src", 0755))
 	require.NoError(t, os.WriteFile("src/jest.config.ts.html", []byte("coverage report"), 0600))
