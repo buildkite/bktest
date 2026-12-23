@@ -42,9 +42,27 @@ Outside Buildkite, `bktest run` records locally without uploading. On pushes and
 
 Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes.
 
-If the check fails or Test Engine refuses the job, bktest runs the tests without recording dependencies. Check the job log for the reason or a configuration fix.
-
 If any file passed or failed, bktest sends one map of paths, fingerprints and outcomes after the final attempt. If the upload fails, bktest warns without changing the exit status. Recording doesn't change which tests run.
+
+#### Why bktest skipped recording
+
+If Test Engine refuses the job or bktest can't confirm eligibility, the tests still run. Look for the reason in the job log.
+
+| Reason | What it means | What to do |
+| --- | --- | --- |
+| `untrusted_by_policy` | The suite's OIDC policy doesn't trust this branch to upload dependencies. | Nothing. This is expected on branches you haven't granted access to. |
+| `shadowed_grant` | A broader statement matches the job first. Only the first match applies. | Move the statement granting `write_test_dependencies` above the broader statements. |
+| `scope_not_in_policy` | No statement grants `write_test_dependencies`. | Add a grant limited to your trusted pipeline and branches. |
+| `feature_disabled` | Dependency uploads aren't enabled for the organization. | Ask Buildkite support to enable dependency uploads. |
+| `401 Unauthorized` | The job's token doesn't match any statement in the suite's OIDC policy. | Nothing for untrusted branches. If this job should upload, check that its token claims match the intended statement. |
+| `pull_request_build` | The job ran in a pull request build. | Nothing. Pull request builds don't upload dependencies. |
+| `tag_build` | The job ran in a tag build. | Nothing. Tag builds don't upload dependencies. |
+| `untrusted_build_source` | The build didn't come from a push or schedule. | Use a push or scheduled build on a trusted branch to record. |
+| `not_buildkite_job` | The token doesn't identify a Buildkite job. | Use a Buildkite job OIDC token. |
+| `organization_mismatch` | The job and suite belong to different organizations. | Use a suite in the job's organization. |
+| `opt_out` | The organization opted out of Test Engine. | Contact Buildkite support to re-enable Test Engine. |
+| `usage_limit` | The organization reached its test execution limit. | Check your Test Engine plan's limits. |
+| `uploads_disabled` | Test Engine has temporarily disabled uploads. | Try again on a later build. |
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:

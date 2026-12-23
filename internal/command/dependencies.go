@@ -109,22 +109,22 @@ func canUploadJestDependencies(ctx context.Context, client *api.Client, cfg *con
 			fmt.Fprintln(os.Stderr, skipped+"upload refused ("+reason+").")
 			return false
 		case "feature_disabled":
-			fix = "enable dependency uploads for your organization"
+			fix = "ask Buildkite support to enable dependency uploads"
 		case "scope_not_in_policy":
-			fix = "grant write_test_dependencies to trusted jobs in the suite's OIDC policy"
+			fix = "grant write_test_dependencies to trusted jobs"
 		case "shadowed_grant":
-			fix = "move the statement granting write_test_dependencies above broader statements in the suite's OIDC policy"
+			fix = "move the write_test_dependencies grant above broader statements"
 		case "not_buildkite_job":
 			fix = "use a Buildkite job OIDC token"
 		case "organization_mismatch":
-			fix = "check the job and suite belong to the same organization"
+			fix = "use a suite in the job's organization"
 		case "opt_out":
-			fix = "contact Buildkite support to re-enable Test Engine for your organization"
+			fix = "ask Buildkite support to re-enable Test Engine"
 		case "usage_limit":
-			fix = "review your Test Engine plan's test execution limit"
+			fix = "check your test execution limit"
 		}
 		if fix != "" {
-			printWarning(os.Stderr, skipped+"upload refused ("+reason+"); "+fix+".")
+			printWarning(os.Stderr, skipped+reason+"; "+fix+".")
 			return false
 		}
 		fallthrough
