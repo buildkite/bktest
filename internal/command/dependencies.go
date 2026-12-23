@@ -113,11 +113,11 @@ func reportDependencyUploadFailure(ctx context.Context, cfg *config.Config, uplo
 	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not upload test dependencies: %v\n", uploadErr)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	body := fmt.Sprintf("**Test Engine didn't store this build's Jest dependencies.** Test results aren't affected.\n\n"+
+	body := fmt.Sprintf("**Test Engine didn't store this job's Jest dependencies.** Test results aren't affected.\n\n"+
 		"`%v`\n\nSee [Upload dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#upload-dependencies).", uploadErr)
-	cmd := exec.CommandContext(ctx, cfg.BuildkiteAgentCommand, "annotate", "--style", "warning", "--context", "bktest-dependency-upload", body) //nolint:gosec
+	cmd := exec.CommandContext(ctx, cfg.BuildkiteAgentCommand, "annotate", "--style", "warning", "--context", "bktest-dependency-upload", "--scope", "job", body) //nolint:gosec
 	if output, err := cmd.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not annotate the build: %v: %s\n", err, bytes.TrimSpace(output))
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: could not annotate the job: %v: %s\n", err, bytes.TrimSpace(output))
 	}
 }
 
