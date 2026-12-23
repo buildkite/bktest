@@ -38,9 +38,11 @@ The recorder can't see configuration lookups outside Jest's sandbox. Treat Babel
 
 ### Upload dependencies
 
-Outside Buildkite, `bktest run` records locally without uploading. In Buildkite, it records and attempts to upload on pushes and scheduled builds on any branch. It skips both steps for pull requests, tags and jobs using `--no-oidc`.
+Outside Buildkite, `bktest run` records locally without uploading. On pushes and scheduled builds, it asks Test Engine before starting Jest and records only if Test Engine allows the job to upload dependencies. It skips recording without asking for pull requests, tags, other build sources, and jobs using `--no-oidc`.
 
 Your organization must have dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to the trusted `pipeline_slug` and matching `build_branch` names (exact name or `in` list). Only the first match applies, so put this rule before broader rules and include the job's other scopes.
+
+If the check fails or Test Engine refuses the job, bktest runs the tests without recording dependencies. Check the job log for the reason or a configuration fix.
 
 If any file passed or failed, bktest sends one map of paths, fingerprints and outcomes after the final attempt. If the upload fails, bktest warns without changing the exit status. Recording doesn't change which tests run.
 

@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,7 +52,7 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return &api.DependencyMapParams{Fingerprints: fingerprints}
 }
 
-func configureJestRecording(cfg *config.Config) {
+func configureJestRecording(ctx context.Context, client *api.Client, cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
 		return
@@ -62,13 +64,66 @@ func configureJestRecording(cfg *config.Config) {
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
 	if cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false") {
+		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false") &&
+		canUploadJestDependencies(ctx, client, cfg) {
 		return
 	}
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
 	cfg.TestProcessEnv[flag] = "0"
+}
+
+func canUploadJestDependencies(ctx context.Context, client *api.Client, cfg *config.Config) bool {
+	const skipped = "Skipping Jest dependency recording: "
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	token, err := cfg.RequestOIDCToken(ctx)
+	if err != nil || token == "" {
+		fmt.Fprintln(os.Stderr, skipped+"could not get a Buildkite job OIDC token to check upload eligibility.")
+		return false
+	}
+	status, reason, err := client.DependencyUploadEligibility(ctx, token)
+	switch {
+	case err != nil:
+		fmt.Fprintln(os.Stderr, skipped+"could not check upload eligibility.")
+	case status == http.StatusNoContent:
+		return true
+	case status == http.StatusServiceUnavailable && reason == "uploads_disabled":
+		fmt.Fprintln(os.Stderr, skipped+"uploads are temporarily disabled (uploads_disabled).")
+	case status >= 400 && status < 500 && status != http.StatusNotFound:
+		var fix string
+		switch reason {
+		case "untrusted_by_policy", "pull_request_build", "tag_build", "untrusted_build_source":
+			fmt.Fprintln(os.Stderr, skipped+"upload refused ("+reason+").")
+			return false
+		case "feature_disabled":
+			fix = "enable dependency uploads for your organization"
+		case "scope_not_in_policy":
+			fix = "grant write_test_dependencies to trusted jobs in the suite's OIDC policy"
+		case "not_buildkite_job":
+			fix = "use a Buildkite job OIDC token"
+		case "organization_mismatch":
+			fix = "check the job and suite belong to the same organization"
+		case "opt_out":
+			fix = "contact Buildkite support to re-enable Test Engine for your organization"
+		case "usage_limit":
+			fix = "review your Test Engine plan's test execution limit"
+		case "":
+			if status == http.StatusUnauthorized {
+				printWarning(os.Stderr, skipped+"upload eligibility returned HTTP 401; check the suite's OIDC policy and job token.")
+				return false
+			}
+		}
+		if fix != "" {
+			printWarning(os.Stderr, skipped+"upload refused ("+reason+"); "+fix+".")
+			return false
+		}
+		fallthrough
+	default:
+		fmt.Fprintf(os.Stderr, "%supload eligibility is unknown (HTTP %d).\n", skipped, status)
+	}
+	return false
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {

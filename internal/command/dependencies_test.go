@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/buildkite/bktest/v3/internal/api"
 	"github.com/buildkite/bktest/v3/internal/config"
@@ -280,6 +281,7 @@ const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
 const retry = process.argv[2] === 'retry'
 const status = retry ? 'passed' : 'failed'
 const name = path.resolve('a.js')
+fs.writeFileSync('recording-flag', process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES ?? '')
 if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1') {
   fs.mkdirSync(dir, {recursive: true})
   fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
@@ -300,21 +302,40 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		name              string
 		retries, response int
 		env, value        string
+		eligibility       int
+		reason, warning   string
 	}{
-		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule"},
-		{"rejection preserves failure", 0, 403, "", ""},
-		{"outage preserves success", 1, 503, "", ""},
-		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
-		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
-		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", ""},
-		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
-		{"local recording", 0, 0, "BUILDKITE", ""},
-		{"no OIDC", 0, 0, "BUILDKITE_TEST_ENGINE_OIDC", "false"},
-		{"missing job ID", 0, 0, "BUILDKITE_JOB_ID", ""},
-		{"host checkout path in a container", 0, 202, "BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline"},
-		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
-		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},
-		{"manual", 0, 0, "BUILDKITE_SOURCE", "ui"},
+		{name: "passes on retry", eligibility: 204, retries: 1, response: 202, env: "BUILDKITE_SOURCE", value: "schedule"},
+		{name: "rejection preserves failure", eligibility: 204, response: 403},
+		{name: "outage preserves success", eligibility: 204, retries: 1, response: 503},
+		{name: "all skipped", eligibility: 204, env: "JEST_REPORT_MODE", value: "skipped"},
+		{name: "all unknown", eligibility: 204, env: "JEST_REPORT_MODE", value: "missing"},
+		{name: "recording disabled", env: "BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES"},
+		{name: "non-default branch", eligibility: 204, response: 202, env: "BUILDKITE_PIPELINE_DEFAULT_BRANCH", value: "trunk"},
+		{name: "local recording", env: "BUILDKITE"},
+		{name: "no OIDC", env: "BUILDKITE_TEST_ENGINE_OIDC", value: "false"},
+		{name: "missing job ID", env: "BUILDKITE_JOB_ID"},
+		{name: "host checkout path in a container", eligibility: 204, response: 202, env: "BUILDKITE_BUILD_CHECKOUT_PATH", value: "/var/lib/buildkite-agent/builds/agent/org/pipeline"},
+		{name: "PR", env: "BUILDKITE_PULL_REQUEST", value: "12"},
+		{name: "tag", env: "BUILDKITE_TAG", value: "v1"},
+		{name: "manual", env: "BUILDKITE_SOURCE", value: "ui"},
+		{name: "untrusted branch", eligibility: 403, reason: "untrusted_by_policy"},
+		{name: "server detects PR", eligibility: 403, reason: "pull_request_build"},
+		{name: "server detects tag", eligibility: 403, reason: "tag_build"},
+		{name: "server detects untrusted source", eligibility: 403, reason: "untrusted_build_source"},
+		{name: "feature disabled", eligibility: 403, reason: "feature_disabled", warning: "enable dependency uploads"},
+		{name: "missing scope", eligibility: 403, reason: "scope_not_in_policy", warning: "grant write_test_dependencies"},
+		{name: "wrong token type", eligibility: 403, reason: "not_buildkite_job", warning: "use a Buildkite job OIDC token"},
+		{name: "wrong organization", eligibility: 403, reason: "organization_mismatch", warning: "check the job and suite belong to the same organization"},
+		{name: "opted out", eligibility: 403, reason: "opt_out", warning: "contact Buildkite support"},
+		{name: "usage limit", eligibility: 403, reason: "usage_limit", warning: "test execution limit"},
+		{name: "unauthorized", eligibility: 401, warning: "check the suite's OIDC policy"},
+		{name: "uploads disabled", eligibility: 503, reason: "uploads_disabled"},
+		{name: "endpoint missing", eligibility: 404},
+		{name: "server error", eligibility: 500},
+		{name: "unexpected success", eligibility: 200},
+		{name: "timeout", eligibility: -1},
+		{name: "connection dropped", eligibility: -2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.env != "" {
@@ -330,8 +351,34 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", records)
 			log := captureJobLog(t, "bktest/run")
 			var uploads [][]byte
+			checks := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/dependencies" {
+				if r.URL.Path == "/upload/v1/dependencies/eligibility" {
+					checks++
+					assert.Equal(t, "GET", r.Method)
+					assert.Equal(t, "Bearer mocktoken", r.Header.Get("Authorization"))
+					switch tc.eligibility {
+					case -1:
+						select {
+						case <-r.Context().Done():
+						case <-time.After(6 * time.Second):
+							t.Error("eligibility request did not time out")
+						}
+						return
+					case -2:
+						panic(http.ErrAbortHandler)
+					case 0:
+						t.Error("unexpected eligibility request")
+						w.WriteHeader(500)
+						return
+					}
+					w.WriteHeader(tc.eligibility)
+					if tc.reason != "" {
+						fmt.Fprintf(w, `{"message":"server explanation","reason":%q}`, tc.reason)
+					}
+					return
+				}
+				if r.URL.Path != "/upload/v1/dependencies" {
 					fmt.Fprint(w, `{"fallback":true,"tasks":{"0":{"tests":[{"path":"a.js"},{"path":"b.js"}]}}}`)
 					return
 				}
@@ -349,17 +396,30 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			cfg := &config.Config{
 				TestRunner: "jest", ResultPath: "result.json", MaxRetries: tc.retries,
 				TestCommand: "node run.js first {{resultPath}} {{testExamples}}", RetryCommand: "node run.js retry {{resultPath}} {{testNamePattern}}",
-				ServerBaseURL: server.URL, UploadBaseURL: server.URL, Identifier: "plan", Parallelism: 1,
+				ServerBaseURL: server.URL, UploadBaseURL: server.URL + "/upload/", Identifier: "plan", Parallelism: 1,
 				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
 				OIDC: os.Getenv("BUILDKITE_TEST_ENGINE_OIDC") == "true", BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
 			}
 			err := Run(t.Context(), cfg, "tests.txt")
 			server.Close()
+			if tc.eligibility != 0 {
+				assert.Equal(t, 1, checks)
+			} else {
+				assert.Zero(t, checks)
+			}
+			flag, readErr := os.ReadFile("recording-flag")
+			require.NoError(t, readErr)
 			attempts, readErr := os.ReadDir(records)
 			require.NoError(t, readErr)
-			if tc.response != 0 || local || tc.env == "JEST_REPORT_MODE" {
+			if tc.eligibility == 204 || local {
+				assert.Equal(t, "1", string(flag))
 				assert.Len(t, attempts, tc.retries+1)
 			} else {
+				if tc.name == "recording disabled" {
+					assert.Empty(t, flag)
+				} else {
+					assert.Equal(t, "0", string(flag))
+				}
 				assert.Empty(t, attempts)
 			}
 			if tc.retries == 0 && tc.value != "skipped" {
@@ -371,6 +431,21 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			}
 			output, err := os.ReadFile(log)
 			require.NoError(t, err)
+			const skipped = "Skipping Jest dependency recording:"
+			if tc.eligibility == 0 || tc.eligibility == 204 {
+				assert.NotContains(t, string(output), skipped)
+			} else {
+				assert.Equal(t, 1, strings.Count(string(output), skipped))
+				if tc.warning != "" {
+					assert.Contains(t, string(output), "⚠️ "+skipped)
+					assert.Contains(t, string(output), tc.warning)
+				} else {
+					assert.NotContains(t, string(output), "⚠️ "+skipped)
+				}
+				if tc.reason != "" {
+					assert.Contains(t, string(output), tc.reason)
+				}
+			}
 			if tc.response >= 400 {
 				assert.Contains(t, string(output), fmt.Sprintf("Warning: could not upload test dependencies: dependency upload returned %d", tc.response))
 			} else {

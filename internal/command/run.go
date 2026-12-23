@@ -51,7 +51,13 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 	defer drainRelay()
 
-	configureJestRecording(cfg)
+	apiClient := api.NewClient(api.ClientConfig{
+		ServerBaseURL:    cfg.ServerBaseURL,
+		UploadBaseURL:    cfg.UploadBaseURL,
+		AccessToken:      cfg.AccessToken,
+		OrganizationSlug: cfg.OrganizationSlug,
+	})
+	configureJestRecording(ctx, apiClient, cfg)
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
 		return err
@@ -61,14 +67,6 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	if err != nil {
 		return err
 	}
-
-	// get plan
-	apiClient := api.NewClient(api.ClientConfig{
-		ServerBaseURL:    cfg.ServerBaseURL,
-		UploadBaseURL:    cfg.UploadBaseURL,
-		AccessToken:      cfg.AccessToken,
-		OrganizationSlug: cfg.OrganizationSlug,
-	})
 
 	testPlan, rawPlan, err := fetchOrCreateTestPlan(ctx, apiClient, cfg, testTargets, testRunner)
 	if err != nil {
