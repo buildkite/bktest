@@ -378,6 +378,16 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			}
 			output, err := os.ReadFile(log)
 			require.NoError(t, err)
+			if tc.response == http.StatusAccepted {
+				assert.Contains(t, string(output), "bktest: uploaded Jest dependencies for 2 test files\n")
+			} else {
+				assert.NotContains(t, string(output), "uploaded Jest dependencies")
+			}
+			if skipped := strings.Contains(string(output), "bktest: not uploading Jest dependencies"); tc.response != 0 || tc.env == "JEST_REPORT_MODE" || tc.env == "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES" {
+				assert.False(t, skipped)
+			} else {
+				assert.True(t, skipped)
+			}
 			if tc.response >= 400 {
 				want := fmt.Sprintf("dependency upload returned %d %s: Upload refused (test_code)", tc.response, http.StatusText(tc.response))
 				assert.Contains(t, string(output), "Warning: could not upload test dependencies: "+want+"\n")
@@ -463,7 +473,7 @@ func TestDependencyUploadsFitServerLimits(t *testing.T) {
 		"bytes":      {bytes: 4000, delimiters: 1 << 20},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bodies, err := dependencyUploads(receipts, "app/", limit)
+			bodies, _, err := dependencyUploads(receipts, "app/", limit)
 			require.NoError(t, err)
 			require.Greater(t, len(bodies), 1)
 			got := make(map[string][]string)
@@ -500,8 +510,59 @@ func TestDependencyUploadsFitServerLimits(t *testing.T) {
 		})
 	}
 
-	_, err := dependencyUploads(receipts, "app/", uploadSize{bytes: 1000, delimiters: 1000})
-	assert.ErrorIs(t, err, errUploadTooLarge)
+	bodies, count, err := dependencyUploads(receipts, "app/", uploadSize{bytes: 1000, delimiters: 1000})
+	require.NoError(t, err)
+	uploaded := 0
+	for _, body := range bodies {
+		z, err := gzip.NewReader(bytes.NewReader(body))
+		require.NoError(t, err)
+		data, err := io.ReadAll(z)
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), `"test22.js"`, "an oversized file must not block the others")
+		uploaded += bytes.Count(data, []byte(`"_type":"record"`))
+	}
+	assert.Positive(t, uploaded)
+	assert.Less(t, uploaded, 23)
+	assert.Equal(t, uploaded, count)
+}
+
+func TestUploadDependenciesSendsEveryPart(t *testing.T) {
+	agent := filepath.Join(t.TempDir(), "buildkite-agent")
+	require.NoError(t, os.WriteFile(agent, []byte("#!/bin/sh\necho mocktoken\n"), 0o755))
+	root := t.TempDir()
+	t.Chdir(root)
+	require.NoError(t, os.Mkdir(".git", 0o755))
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+
+	receipts := map[string]*runner.DependencyReceipt{}
+	result := runner.NewRunResult(nil)
+	for i := range 6 {
+		selector := fmt.Sprintf("test%d.js", i)
+		receipts[selector] = &runner.DependencyReceipt{Selector: selector, Result: runner.TestStatusPassed}
+	}
+	result.Dependencies = receipts
+
+	original := maxUploadSize
+	maxUploadSize = uploadSize{bytes: 2000, delimiters: 1 << 20}
+	t.Cleanup(func() { maxUploadSize = original })
+
+	var posts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		if posts == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client := api.NewClient(api.ClientConfig{UploadBaseURL: server.URL})
+	cfg := &config.Config{JobID: "job", OIDC: true, BuildkiteAgentCommand: agent}
+	err := uploadDependencies(t.Context(), client, cfg, result, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "part 1 of")
+	assert.Greater(t, posts, 1, "a failed part must not stop the remaining parts")
 }
 
 func TestCheckoutRootFindsRepositoryAboveWorkspace(t *testing.T) {

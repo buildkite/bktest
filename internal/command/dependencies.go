@@ -68,6 +68,7 @@ func configureJestRecording(cfg *config.Config) {
 		}
 		return
 	}
+	fmt.Fprintln(os.Stderr, "bktest: not uploading Jest dependencies: only push and scheduled builds with OIDC upload, not pull requests or tags")
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
@@ -94,8 +95,8 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	}
 	receipts := result.FingerprintJestDependencies(root)
 	warnLongSelectors(receipts)
-	bodies, err := dependencyUploads(receipts, prefix, maxUploadSize)
-	if err != nil {
+	bodies, uploaded, err := dependencyUploads(receipts, prefix, maxUploadSize)
+	if err != nil || len(bodies) == 0 {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
@@ -108,14 +109,19 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if token == "" {
 		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
+	var errs []error
 	for i, body := range bodies {
 		if err := client.UploadDependencies(ctx, token, body); err != nil {
 			if len(bodies) > 1 {
-				return fmt.Errorf("part %d of %d: %w", i+1, len(bodies), err)
+				err = fmt.Errorf("part %d of %d: %w", i+1, len(bodies), err)
 			}
-			return err
+			errs = append(errs, err)
 		}
 	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "bktest: uploaded Jest dependencies for %d test files\n", uploaded)
 	return nil
 }
 
@@ -128,7 +134,7 @@ func warnLongSelectors(receipts map[string]runner.FingerprintedReceipt) {
 		}
 	}
 	if len(long) > 0 {
-		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: Test Engine doesn't store dependencies for test paths over %d bytes, so these test files always run: %s\n",
+		fmt.Fprintf(os.Stderr, "bktest: Test Engine doesn't store dependencies for test paths over %d bytes, so these test files always run: %s\n",
 			limit, strings.Join(long, ", "))
 	}
 }
@@ -195,7 +201,7 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 }
 
 // dependencyUploads halves the receipts until each upload fits the limit.
-func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix string, limit uploadSize) ([][]byte, error) {
+func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix string, limit uploadSize) ([][]byte, int, error) {
 	selectors := slices.Sorted(maps.Keys(receipts))
 	var recorderVersion string
 	for _, selector := range selectors {
@@ -209,21 +215,34 @@ func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix s
 		"recorder_version": recorderVersion, "location_prefix": prefix,
 	}
 	var bodies [][]byte
+	var tooLarge []string
 	var add func([]string) error
 	add = func(selectors []string) error {
 		body, err := dependencyMap(receipts, selectors, metadata, limit)
-		if errors.Is(err, errUploadTooLarge) && len(selectors) > 1 {
+		if errors.Is(err, errUploadTooLarge) {
+			if len(selectors) == 1 {
+				tooLarge = append(tooLarge, selectors[0])
+				return nil
+			}
 			half := len(selectors) / 2
 			if err := add(selectors[:half]); err != nil {
 				return err
 			}
 			return add(selectors[half:])
 		}
+		if err != nil {
+			return err
+		}
 		bodies = append(bodies, body)
-		return err
+		return nil
 	}
-	err := add(selectors)
-	return bodies, err
+	if err := add(selectors); err != nil {
+		return nil, 0, err
+	}
+	if len(tooLarge) > 0 {
+		fmt.Fprintf(os.Stderr, "bktest: these test files have more dependencies than Test Engine accepts, so their dependencies weren't uploaded: %s\n", strings.Join(tooLarge, ", "))
+	}
+	return bodies, len(selectors) - len(tooLarge), nil
 }
 
 func dependencyMap(receipts map[string]runner.FingerprintedReceipt, selectors []string, metadata map[string]string, limit uploadSize) ([]byte, error) {
