@@ -306,7 +306,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 	}{
 		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule"},
 		{"rejection preserves failure", 0, 403, "", ""},
-		{"outage preserves success", 1, 503, "", ""},
+		{"rejection preserves success", 1, 400, "", ""},
 		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
 		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
 		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", ""},
@@ -450,6 +450,119 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			}
 		})
 	}
+}
+
+func TestDependencyUploadsFitServerLimits(t *testing.T) {
+	receipts := make(map[string]runner.FingerprintedReceipt)
+	want := make(map[string][]string)
+	for i := range 23 {
+		selector := fmt.Sprintf("test%02d.js", i)
+		fingerprints := map[string]string{"file:shared.js": "shared"}
+		for j := range i + 1 {
+			fingerprints[fmt.Sprintf("glob:%s/{a,b}%d", selector, j)] = fmt.Sprintf("hash %d", j)
+		}
+		receipts[selector] = runner.FingerprintedReceipt{Fingerprints: fingerprints}
+		want[selector] = slices.Sorted(maps.Keys(fingerprints))
+	}
+	last := receipts["test22.js"]
+	last.RecorderVersion = "7"
+	receipts["test22.js"] = last
+
+	for name, limit := range map[string]uploadSize{
+		"delimiters": {bytes: 1 << 20, delimiters: 300},
+		"bytes":      {bytes: 4000, delimiters: 1 << 20},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bodies, _, err := dependencyUploads(receipts, "app/", limit)
+			require.NoError(t, err)
+			require.Greater(t, len(bodies), 1)
+			got := make(map[string][]string)
+			for _, body := range bodies {
+				z, err := gzip.NewReader(bytes.NewReader(body))
+				require.NoError(t, err)
+				data, err := io.ReadAll(z)
+				require.NoError(t, err)
+				assert.LessOrEqual(t, len(data), limit.bytes)
+				delimiters := 0
+				for _, c := range []string{",", "[", "{", "\n"} {
+					delimiters += bytes.Count(data, []byte(c))
+				}
+				assert.LessOrEqual(t, delimiters, limit.delimiters)
+
+				lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+				assert.Contains(t, string(lines[0]), `"recorder_version":"7"`)
+				var shared struct{ Fingerprints map[string]string }
+				require.NoError(t, json.Unmarshal(lines[1], &shared))
+				for _, line := range lines[2:] {
+					var record struct {
+						Selector string
+						Keys     []string `json:"dependency_keys"`
+					}
+					require.NoError(t, json.Unmarshal(line, &record))
+					require.NotContains(t, got, record.Selector)
+					got[record.Selector] = record.Keys
+					for _, key := range record.Keys {
+						assert.Equal(t, receipts[record.Selector].Fingerprints[key], shared.Fingerprints[key])
+					}
+				}
+			}
+			assert.Equal(t, want, got)
+		})
+	}
+
+	bodies, count, err := dependencyUploads(receipts, "app/", uploadSize{bytes: 1000, delimiters: 1000})
+	require.NoError(t, err)
+	uploaded := 0
+	for _, body := range bodies {
+		z, err := gzip.NewReader(bytes.NewReader(body))
+		require.NoError(t, err)
+		data, err := io.ReadAll(z)
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), `"test22.js"`, "an oversized file must not block the others")
+		uploaded += bytes.Count(data, []byte(`"_type":"record"`))
+	}
+	assert.Positive(t, uploaded)
+	assert.Less(t, uploaded, 23)
+	assert.Equal(t, uploaded, count)
+}
+
+func TestUploadDependenciesSendsEveryPart(t *testing.T) {
+	agent := filepath.Join(t.TempDir(), "buildkite-agent")
+	require.NoError(t, os.WriteFile(agent, []byte("#!/bin/sh\necho mocktoken\n"), 0o755))
+	root := t.TempDir()
+	t.Chdir(root)
+	require.NoError(t, os.Mkdir(".git", 0o755))
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+
+	receipts := map[string]*runner.DependencyReceipt{}
+	result := runner.NewRunResult(nil)
+	for i := range 6 {
+		selector := fmt.Sprintf("test%d.js", i)
+		receipts[selector] = &runner.DependencyReceipt{Selector: selector, Result: runner.TestStatusPassed}
+	}
+	result.Dependencies = receipts
+
+	original := maxUploadSize
+	maxUploadSize = uploadSize{bytes: 2000, delimiters: 1 << 20}
+	t.Cleanup(func() { maxUploadSize = original })
+
+	var posts int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		if posts == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client := api.NewClient(api.ClientConfig{UploadBaseURL: server.URL})
+	cfg := &config.Config{JobID: "job", OIDC: true, BuildkiteAgentCommand: agent}
+	err := uploadDependencies(t.Context(), client, cfg, result, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "part 1 of")
+	assert.Greater(t, posts, 1, "a failed part must not stop the remaining parts")
 }
 
 func TestCheckoutRootFindsRepositoryAboveWorkspace(t *testing.T) {

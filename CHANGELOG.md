@@ -6,6 +6,7 @@
 - Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders. Checkout-wide searches keep going past unreadable folders and links that point outside the checkout.
 - Fix stale test results and Jest dependency records when a test command exits without writing a new report. If the report path is a symlink, `bktest run` warns and leaves it in place.
 - Show why a [Jest dependency upload](./docs/jest.md#upload-dependencies) failed: print Test Engine's reason in the job log and add a warning annotation to the build.
+- Fix [Jest dependency uploads](./docs/jest.md#upload-dependencies) failing on very large suites or during a short Test Engine outage, and warn about test paths too long for Test Engine to store.
 - Track nested Jest configs and TypeScript configs as shared dependencies so changes can rerun affected suites.
 - Let Jest suites [replace the default shared files and track environment variables](./docs/jest.md#set-shared-inputs) for dependency-based test selection.
 - ⚠️ **BREAKING:** Rename `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES` to `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES` and stop recording Jest dependencies outside Buildkite. Set the new name only on the branches your suite's [OIDC policy trusts](./docs/jest.md#upload-dependencies), and update `buildkite-test-collector` at the same time.
