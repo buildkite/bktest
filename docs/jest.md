@@ -26,13 +26,13 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental. Set the flag only for `bktest run` jobs that can [upload dependencies to Test Engine](#upload-dependencies). Leave it unset for `bktest pool run`, which doesn't upload dependencies.
+> Dependency recording is experimental. Set the flag only for `bktest run` jobs that can [upload to Test Engine](#upload-dependencies). `bktest pool run` doesn't upload.
 
 Install `buildkite-test-collector` 1.18.0 or later and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
 For `npx jest` and `jest`, bktest supplies the collector runtime unless any project already sets a runtime. For wrappers such as `yarn test`, set `runtime: 'buildkite-test-collector/jest/runtime'` in Jest's configuration. To keep a custom runtime, export `require('buildkite-test-collector/jest/runtime').extend(MyRuntime)` from your runtime module.
 
-The collector writes one JSON record per test file. With `bktest run`, each attempt writes to a fresh `attempt-*` directory under `tmp/jest-depmap/records` relative to bktest's working directory. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change the parent directory. bktest merges the records across attempts.
+The collector writes one JSON record per test file, in a new `attempt-*` directory under `tmp/jest-depmap/records` for each attempt. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change `tmp/jest-depmap/records`.
 
 By default, bktest tracks `jest.config.*` files with JavaScript, TypeScript or JSON extensions, `tsconfig*.json`, `.babelrc*` and `.babelignore` across the checkout. It also checks for `babel.config.*`, `package.json` and lockfiles in the working directory and its parents up to the checkout root.
 
@@ -58,7 +58,7 @@ steps:
       bktest run
 ```
 
-If any file passed or failed, bktest sends a map of paths, fingerprints and outcomes after the final attempt, in several parts if it's too large for one upload. It retries when Test Engine is unavailable. If the upload still fails, bktest prints Test Engine's reason in the job log and adds a warning annotation to the build, without changing the exit status. Recording doesn't change which tests run. To skip tests based on past results, [enable `result_history`](../README.md#test-selection).
+If any file passed or failed, bktest sends a map of paths, fingerprints and outcomes after the final attempt, in several parts if it's too large for one upload. It retries when Test Engine is unavailable. If the upload still fails, bktest prints Test Engine's reason in the job log and adds a warning annotation to the build, without changing the exit status. Recording doesn't change which tests run.
 
 Test Engine doesn't store dependencies for test paths longer than 512 bytes, or for a test file whose dependencies don't fit in one upload. bktest lists those files in the job log and uploads the rest.
 

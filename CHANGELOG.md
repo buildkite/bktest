@@ -1,9 +1,9 @@
 # Changelog
 ## Unreleased
 - Let idle `bktest pool run` jobs finish early when Test Scheduler says the pool no longer needs them.
-- Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs, using uploaded Jest dependency records. When Test Engine reports why it selected tests, the summary shows the count for each reason.
-- Fix stale test results when a test command exits without writing a new report. If the report path is a symlink, `bktest run` warns and leaves it in place.
-- ⚠️ **BREAKING:** `bktest run` now [uploads Jest dependencies to Test Engine](./docs/jest.md#upload-dependencies) instead of only keeping them on disk, with checkout-wide fingerprints for nested Jest and TypeScript configs and [custom shared inputs](./docs/jest.md#set-shared-inputs). It logs each upload or why it skipped one, sends large maps in parts, retries short outages, and shows failures in the job log and build annotations. Enable dependency uploads for your organization, upgrade to `buildkite-test-collector` 1.18.0 or later, and replace `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES` with `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES` on trusted Buildkite branches.
+- Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs.
+- Fix stale test results when a test command exits without writing a new report.
+- ⚠️ **BREAKING:** `bktest run` now [uploads Jest dependencies to Test Engine](./docs/jest.md#upload-dependencies). Rename `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES` to `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES`, set it only on branches your OIDC policy trusts, and use `buildkite-test-collector` 1.18.0 or later.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
