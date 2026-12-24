@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -91,11 +92,13 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err != nil {
 		return err
 	}
-	body, err := dependencyMap(result.FingerprintJestDependencies(root), prefix)
+	receipts := result.FingerprintJestDependencies(root)
+	warnLongSelectors(receipts)
+	bodies, err := dependencyUploads(receipts, prefix, maxUploadSize)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	// Collector and API tokens may be static. Only a job token proves provenance.
 	token, err := cfg.RequestOIDCToken(ctx)
@@ -105,7 +108,29 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if token == "" {
 		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
-	return client.UploadDependencies(ctx, token, body)
+	for i, body := range bodies {
+		if err := client.UploadDependencies(ctx, token, body); err != nil {
+			if len(bodies) > 1 {
+				return fmt.Errorf("part %d of %d: %w", i+1, len(bodies), err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func warnLongSelectors(receipts map[string]runner.FingerprintedReceipt) {
+	const limit = 512
+	var long []string
+	for _, selector := range slices.Sorted(maps.Keys(receipts)) {
+		if len(selector) > limit {
+			long = append(long, selector)
+		}
+	}
+	if len(long) > 0 {
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: Test Engine doesn't store dependencies for test paths over %d bytes, so these test files always run: %s\n",
+			limit, strings.Join(long, ", "))
+	}
 }
 
 // The exit status ignores upload failures, so the annotation is what makes them visible.
@@ -143,26 +168,74 @@ func checkoutRoot() (string, error) {
 	}
 }
 
-func dependencyMap(receipts map[string]runner.FingerprintedReceipt, prefix string) ([]byte, error) {
+type uploadSize struct{ bytes, delimiters int }
+
+// Test Engine refuses larger uploads. It counts delimiters to bound the cost of decoding.
+var maxUploadSize = uploadSize{bytes: 80 << 20, delimiters: 2_000_000}
+
+var errUploadTooLarge = errors.New("a test file has more dependencies than Test Engine accepts in one upload")
+
+type limitedWriter struct {
+	io.Writer
+	left uploadSize
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	w.left.bytes -= len(p)
+	for _, b := range p {
+		switch b {
+		case ',', '[', '{', '\n':
+			w.left.delimiters--
+		}
+	}
+	if w.left.bytes < 0 || w.left.delimiters < 0 {
+		return 0, errUploadTooLarge
+	}
+	return w.Writer.Write(p)
+}
+
+// dependencyUploads halves the receipts until each upload fits the limit.
+func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix string, limit uploadSize) ([][]byte, error) {
 	selectors := slices.Sorted(maps.Keys(receipts))
-	fingerprints := make(map[string]string)
 	var recorderVersion string
 	for _, selector := range selectors {
-		r := receipts[selector]
-		maps.Copy(fingerprints, r.Fingerprints)
-		if recorderVersion == "" {
-			recorderVersion = r.RecorderVersion
+		if recorderVersion = receipts[selector].RecorderVersion; recorderVersion != "" {
+			break
 		}
+	}
+	metadata := map[string]string{
+		"_type": "metadata", "schema_version": "buildkite.tests.dependencies.upload.v1",
+		"producer": "bktest", "producer_version": version.Version, "test_runner": "jest",
+		"recorder_version": recorderVersion, "location_prefix": prefix,
+	}
+	var bodies [][]byte
+	var add func([]string) error
+	add = func(selectors []string) error {
+		body, err := dependencyMap(receipts, selectors, metadata, limit)
+		if errors.Is(err, errUploadTooLarge) && len(selectors) > 1 {
+			half := len(selectors) / 2
+			if err := add(selectors[:half]); err != nil {
+				return err
+			}
+			return add(selectors[half:])
+		}
+		bodies = append(bodies, body)
+		return err
+	}
+	err := add(selectors)
+	return bodies, err
+}
+
+func dependencyMap(receipts map[string]runner.FingerprintedReceipt, selectors []string, metadata map[string]string, limit uploadSize) ([]byte, error) {
+	fingerprints := make(map[string]string)
+	for _, selector := range selectors {
+		maps.Copy(fingerprints, receipts[selector].Fingerprints)
 	}
 
 	var buf bytes.Buffer
 	w := gzip.NewWriter(&buf)
-	enc := json.NewEncoder(w)
-	if err := enc.Encode(map[string]string{
-		"_type": "metadata", "schema_version": "buildkite.tests.dependencies.upload.v1",
-		"producer": "bktest", "producer_version": version.Version, "test_runner": "jest",
-		"recorder_version": recorderVersion, "location_prefix": prefix,
-	}); err != nil {
+	enc := json.NewEncoder(&limitedWriter{w, limit})
+	if err := enc.Encode(metadata); err != nil {
 		return nil, err
 	}
 	if err := enc.Encode(map[string]any{"_type": "fingerprints", "fingerprints": fingerprints}); err != nil {
