@@ -84,7 +84,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 		}
 	}
 	if unreadableExtra {
-		fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV. Use a glob for directory contents.")
+		fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV. Use a glob for directory contents.")
 	}
 	return values, len(values) == len(keys)
 }

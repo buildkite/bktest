@@ -52,39 +52,26 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return &api.DependencyMapParams{Fingerprints: fingerprints}
 }
 
-func configureJestRecording(cfg *config.Config) bool {
+func configureJestRecording(cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
-		return false
+		return
 	}
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	var reason string
-	switch {
-	case pr != "" && pr != "false":
-		reason = "this is a pull request build"
-	case os.Getenv("BUILDKITE_TAG") != "":
-		reason = "this is a tag build"
-	case source != "webhook" && source != "schedule":
-		reason = fmt.Sprintf("the build was not triggered by a push or schedule (BUILDKITE_SOURCE=%q)", source)
-	case !cfg.OIDC:
-		reason = "Buildkite OIDC is disabled"
-	case cfg.JobID == "":
-		reason = "BUILDKITE_JOB_ID is missing"
-	case cfg.Branch == "":
-		reason = "BUILDKITE_BRANCH is missing"
-	default:
+	upload := cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
+		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
+	if upload {
 		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
-			fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
+			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
 		}
-		return true
+		return
 	}
-	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Skipping Jest dependency upload: %s.\n", reason)
+	fmt.Fprintln(os.Stderr, "bktest: not uploading Jest dependencies: only push and scheduled builds with OIDC upload, not pull requests or tags")
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
 	cfg.TestProcessEnv[flag] = "0"
-	return false
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {
@@ -97,11 +84,7 @@ func hasDependencyResult(result *runner.RunResult) bool {
 }
 
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if !hasDependencyResult(result) {
-		stats := result.Statistics()
-		if stats.PassedOnFirstRun+stats.PassedOnRetry+stats.MutedPassed+stats.Failed+stats.MutedFailed > 0 {
-			fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: Warning: No Jest dependencies uploaded because reported test files did not match planned files. Check for symlinks or different checkout paths.")
-		}
+	if cfg.JobID == "" || !hasDependencyResult(result) {
 		return nil
 	}
 
@@ -110,28 +93,6 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return err
 	}
 	receipts := result.FingerprintJestDependencies(root)
-	var incomplete, withResult, noRecord int
-	var sawRecord bool
-	for _, receipt := range receipts {
-		reasons := receipt.IncompleteReasons()
-		if len(reasons) > 0 {
-			incomplete++
-		}
-		sawRecord = sawRecord || receipt.RecorderVersion != ""
-		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
-			withResult++
-			if slices.Contains(reasons, "no_record") {
-				noRecord++
-			}
-		}
-	}
-	if withResult > 0 && noRecord*10 >= withResult*9 {
-		message := fmt.Sprintf("Jest dependency recording was incomplete for %d of %d test files with results (no_record).", noRecord, withResult)
-		if !sawRecord {
-			message += " Check that Jest uses buildkite-test-collector/jest/runtime from buildkite-test-collector 1.18.0 or newer (1.18.0-beta.1 also works)."
-		}
-		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: %s\n", message)
-	}
 	body, err := dependencyMap(receipts, prefix)
 	if err != nil {
 		return err
@@ -149,7 +110,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err := client.UploadDependencies(ctx, token, body); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Uploaded dependencies for %d test files (%d incomplete)\n", len(receipts), incomplete)
+	fmt.Fprintf(os.Stderr, "bktest: uploaded Jest dependencies for %d test files\n", len(receipts))
 	return nil
 }
 

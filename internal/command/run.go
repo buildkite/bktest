@@ -51,7 +51,7 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 	defer drainRelay()
 
-	recordJestDependencies := configureJestRecording(cfg)
+	configureJestRecording(cfg)
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
 		return err
@@ -131,10 +131,8 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	if !testPlan.Fallback {
 		sendMetadata(ctx, apiClient, cfg, timeline, runResult.Statistics())
 	}
-	if recordJestDependencies {
-		if uploadErr := uploadDependencies(ctx, apiClient, cfg, &runResult, locationPrefix); uploadErr != nil {
-			reportDependencyUploadFailure(ctx, cfg, uploadErr)
-		}
+	if uploadErr := uploadDependencies(ctx, apiClient, cfg, &runResult, locationPrefix); uploadErr != nil {
+		reportDependencyUploadFailure(ctx, cfg, uploadErr)
 	}
 
 	if !assignedTests && err == nil {

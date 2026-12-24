@@ -267,7 +267,6 @@ echo mocktoken
 	t.Chdir(root)
 	require.NoError(t, os.Mkdir(".git", 0o755))
 	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
-	t.Setenv("BUILDKITE_BRANCH", "main")
 	t.Setenv("BUILDKITE", "true")
 	t.Setenv("BUILDKITE_JOB_ID", "job")
 	t.Setenv("BUILDKITE_TEST_ENGINE_OIDC", "true")
@@ -276,64 +275,49 @@ echo mocktoken
 	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
 	t.Setenv("BUILDKITE_TAG", "")
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
-	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES", "")
-	t.Setenv("JEST_REPORT_MODE", "")
 	require.NoError(t, os.WriteFile("tests.txt", []byte("a.js\nb.js\n"), 0600))
 	require.NoError(t, os.WriteFile("a.js", nil, 0600))
-	alias := filepath.Join(t.TempDir(), "alias")
-	require.NoError(t, os.Symlink(root, alias))
-	t.Setenv("JEST_REPORT_ROOT_ALIAS", alias)
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')
 const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
-const mode = process.env.JEST_REPORT_MODE
 const retry = process.argv[2] === 'retry'
 const status = retry ? 'passed' : 'failed'
 const name = path.resolve('a.js')
-const incomplete = mode === 'complete' || mode === 'hook error' ? null : retry ? 'child_process' : 'worker_thread'
-if (process.env.BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES === '1' && mode !== 'no record') {
+if (process.env.BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES === '1') {
   fs.mkdirSync(dir, {recursive: true})
   fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
     version: 1, test_runner: 'jest', test_runner_version: '30', recorder_version: '2',
     runtime_version: process.versions.node, test_file: name, partial_run: retry,
     files: [name, path.resolve(retry ? 'second' : 'first')], dirs: [], globs: [],
-    incomplete_reason: incomplete
+    incomplete_reason: retry ? 'child_process' : 'worker_thread'
   }))
 }
 const testResults = [{name, status, assertionResults: [{title:'example', status}]}]
 if (!retry) testResults.push({name:path.resolve('b.js'), status:'pending', assertionResults:[{title:'skip',status:'pending'}]})
-if (mode === 'skipped') testResults[0] = {...testResults[1], name}
-if (mode === 'missing') testResults.length = 0
-if (mode === 'alias') testResults[0].name = path.join(process.env.JEST_REPORT_ROOT_ALIAS, 'a.js')
-fs.writeFileSync(process.argv[3], JSON.stringify({testResults, numRuntimeErrorTestSuites: mode === 'hook error' ? 1 : 0}))
-process.exitCode = retry || mode === 'skipped' ? 0 : 1
+if (process.env.JEST_REPORT_MODE === 'skipped') testResults[0] = {...testResults[1], name}
+if (process.env.JEST_REPORT_MODE === 'missing') testResults.length = 0
+fs.writeFileSync(process.argv[3], JSON.stringify({testResults}))
+process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 `), 0600))
 	for _, tc := range []struct {
 		name              string
 		retries, response int
 		env, value        string
-		whySkipped        string
 	}{
-		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule", ""},
-		{"rejection preserves failure", 0, 403, "", "", ""},
-		{"outage preserves success", 1, 503, "", "", ""},
-		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped", ""},
-		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing", ""},
-		{"no records", 0, 202, "JEST_REPORT_MODE", "no record", ""},
-		{"no records and upload rejected", 0, 403, "JEST_REPORT_MODE", "no record", ""},
-		{"records from a run with a hook error", 0, 202, "JEST_REPORT_MODE", "hook error", ""},
-		{"complete record and skipped file", 0, 202, "JEST_REPORT_MODE", "complete", ""},
-		{"report uses an aliased path", 0, 0, "JEST_REPORT_MODE", "alias", ""},
-		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "", ""},
-		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk", ""},
-		{"local run", 0, 0, "BUILDKITE", "", `the build was not triggered by a push or schedule (BUILDKITE_SOURCE="")`},
-		{"no OIDC", 0, 0, "BUILDKITE_TEST_ENGINE_OIDC", "false", "Buildkite OIDC is disabled"},
-		{"missing job ID", 0, 0, "BUILDKITE_JOB_ID", "", "BUILDKITE_JOB_ID is missing"},
-		{"missing branch", 0, 0, "BUILDKITE_BRANCH", "", "BUILDKITE_BRANCH is missing"},
-		{"host checkout path in a container", 0, 202, "BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline", ""},
-		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12", "this is a pull request build"},
-		{"tag", 0, 0, "BUILDKITE_TAG", "v1", "this is a tag build"},
-		{"manual", 0, 0, "BUILDKITE_SOURCE", "ui", `the build was not triggered by a push or schedule (BUILDKITE_SOURCE="ui")`},
+		{"passes on retry", 1, 202, "BUILDKITE_SOURCE", "schedule"},
+		{"rejection preserves failure", 0, 403, "", ""},
+		{"outage preserves success", 1, 503, "", ""},
+		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
+		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
+		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", ""},
+		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
+		{"local run", 0, 0, "BUILDKITE", ""},
+		{"no OIDC", 0, 0, "BUILDKITE_TEST_ENGINE_OIDC", "false"},
+		{"missing job ID", 0, 0, "BUILDKITE_JOB_ID", ""},
+		{"host checkout path in a container", 0, 202, "BUILDKITE_BUILD_CHECKOUT_PATH", "/var/lib/buildkite-agent/builds/agent/org/pipeline"},
+		{"PR", 0, 0, "BUILDKITE_PULL_REQUEST", "12"},
+		{"tag", 0, 0, "BUILDKITE_TAG", "v1"},
+		{"manual", 0, 0, "BUILDKITE_SOURCE", "ui"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.env != "" {
@@ -373,14 +357,14 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 				TestRunner: "jest", ResultPath: "result.json", MaxRetries: tc.retries,
 				TestCommand: "node run.js first {{resultPath}} {{testExamples}}", RetryCommand: "node run.js retry {{resultPath}} {{testNamePattern}}",
 				ServerBaseURL: server.URL, UploadBaseURL: server.URL, Identifier: "plan", Parallelism: 1,
-				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: os.Getenv("BUILDKITE_BRANCH"), OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
+				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
 				OIDC: os.Getenv("BUILDKITE_TEST_ENGINE_OIDC") == "true", BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
 			}
 			err := Run(t.Context(), cfg, "tests.txt")
 			server.Close()
 			attempts, readErr := os.ReadDir(records)
 			require.NoError(t, readErr)
-			if (tc.response != 0 || tc.env == "JEST_REPORT_MODE") && tc.value != "no record" {
+			if tc.response != 0 || tc.env == "JEST_REPORT_MODE" {
 				assert.Len(t, attempts, tc.retries+1)
 			} else {
 				assert.Empty(t, attempts)
@@ -392,53 +376,27 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 			} else {
 				require.NoError(t, err)
 			}
-			logBytes, err := os.ReadFile(log)
+			output, err := os.ReadFile(log)
 			require.NoError(t, err)
-			output := string(logBytes)
-			const prefix = "Buildkite Test Engine Client: "
-			const success = prefix + "Uploaded dependencies for "
-			const skipped = prefix + "Skipping Jest dependency upload: "
-			const noMatch = prefix + "Warning: No Jest dependencies uploaded because reported test files did not match planned files."
 			if tc.response == http.StatusAccepted {
-				incomplete := 2
-				if tc.value == "complete" {
-					incomplete = 1
-				}
-				assert.Contains(t, output, fmt.Sprintf("%s2 test files (%d incomplete)\n", success, incomplete))
+				assert.Contains(t, string(output), "bktest: uploaded Jest dependencies for 2 test files\n")
 			} else {
-				assert.NotContains(t, output, success)
+				assert.NotContains(t, string(output), "uploaded Jest dependencies")
 			}
-			if tc.whySkipped != "" {
-				assert.Contains(t, output, skipped+tc.whySkipped+".\n")
+			if skipped := strings.Contains(string(output), "bktest: not uploading Jest dependencies"); tc.response != 0 || tc.env == "JEST_REPORT_MODE" || tc.env == "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES" {
+				assert.False(t, skipped)
 			} else {
-				assert.NotContains(t, output, skipped)
+				assert.True(t, skipped)
 			}
-			if tc.value == "alias" {
-				assert.Contains(t, output, noMatch)
-			} else {
-				assert.NotContains(t, output, noMatch)
-			}
-			const incompleteWarning = prefix + "Warning: Jest dependency recording was incomplete for "
-			if tc.value == "no record" || tc.value == "hook error" {
-				assert.Contains(t, output, incompleteWarning+"1 of 1 test files with results (no_record).")
-			} else {
-				assert.NotContains(t, output, incompleteWarning)
-			}
-			if tc.value == "no record" {
-				assert.Contains(t, output, "Check that Jest uses buildkite-test-collector/jest/runtime")
-			} else {
-				assert.NotContains(t, output, "Check that Jest uses buildkite-test-collector/jest/runtime")
-			}
-			assert.NotContains(t, output, "configure the Jest runtime explicitly for this command")
 			if tc.response >= 400 {
 				want := fmt.Sprintf("dependency upload returned %d %s: Upload refused (test_code)", tc.response, http.StatusText(tc.response))
-				assert.Contains(t, output, "Warning: could not upload test dependencies: "+want+"\n")
+				assert.Contains(t, string(output), "Warning: could not upload test dependencies: "+want+"\n")
 				args, err := os.ReadFile(annotation)
 				require.NoError(t, err)
 				assert.True(t, strings.HasPrefix(string(args), "--style\nwarning\n--context\nbktest-dependency-upload\n**"), "annotate args: %q", args)
 				assert.Contains(t, string(args), "`"+want+"`")
 			} else {
-				assert.NotContains(t, output, "could not upload test dependencies")
+				assert.NotContains(t, string(output), "could not upload test dependencies")
 				assert.NoFileExists(t, annotation)
 			}
 			if tc.response == 0 {
@@ -456,17 +414,14 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 			assert.Zero(t, compressed.Len())
 			lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
 			require.Len(t, lines, 4)
-			recorderVersion := "2"
-			if tc.value == "no record" {
-				recorderVersion = ""
-			}
-			assert.JSONEq(t, fmt.Sprintf(`{"_type":"metadata","schema_version":"buildkite.tests.dependencies.upload.v1","producer":"bktest","producer_version":%q,"test_runner":"jest","recorder_version":%q,"location_prefix":"app/"}`, version.Version, recorderVersion), string(lines[0]))
+			assert.JSONEq(t, fmt.Sprintf(`{"_type":"metadata","schema_version":"buildkite.tests.dependencies.upload.v1","producer":"bktest","producer_version":%q,"test_runner":"jest","recorder_version":"2","location_prefix":"app/"}`, version.Version), string(lines[0]))
 			var shared struct {
 				Type         string            `json:"_type"`
 				Fingerprints map[string]string `json:"fingerprints"`
 			}
 			require.NoError(t, json.Unmarshal(lines[1], &shared))
 			assert.Equal(t, "fingerprints", shared.Type)
+			assert.Equal(t, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", shared.Fingerprints["file:a.js"])
 			var a, b map[string]any
 			require.NoError(t, json.Unmarshal(lines[2], &a))
 			require.NoError(t, json.Unmarshal(lines[3], &b))
@@ -482,26 +437,16 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 			assert.Equal(t, "a.js", a["selector"])
 			assert.Equal(t, "b.js", b["selector"])
 			assert.Equal(t, true, a["failed_on_any_attempt"])
+			assert.Contains(t, a["dependency_keys"], "file:first")
 			assert.NotContains(t, b["dependency_keys"], "file:first")
 			assert.NotContains(t, b, "result")
 			assert.Equal(t, "no_record", b["incomplete_reason"])
-			if tc.value == "no record" {
-				assert.Equal(t, "failed", a["result"])
-				assert.Equal(t, "no_record", a["incomplete_reason"])
-				assert.NotContains(t, a["dependency_keys"], "file:first")
-				return
-			}
-			assert.Equal(t, "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", shared.Fingerprints["file:a.js"])
-			assert.Contains(t, a["dependency_keys"], "file:first")
 			if tc.retries > 0 {
 				assert.Equal(t, "passed", a["result"])
 				assert.Contains(t, a["dependency_keys"], "file:second")
 				assert.Equal(t, "child_process,worker_thread", a["incomplete_reason"])
 			} else {
 				assert.Equal(t, "failed", a["result"])
-				if tc.value == "complete" {
-					assert.Empty(t, a["incomplete_reason"])
-				}
 			}
 		})
 	}

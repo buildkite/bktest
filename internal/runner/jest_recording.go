@@ -22,6 +22,7 @@ func configureJestRecording(cmd *exec.Cmd) {
 	name := filepath.Base(args[0])
 	direct := name == "jest" || (name == "npx" && len(args) > 1 && args[1] == "jest")
 	if !direct || slices.Contains(args, "--") {
+		fmt.Fprintln(os.Stderr, "bktest: configure the Jest runtime explicitly for this command to record dependencies")
 		return
 	}
 	// Use the same executable and lookup result as the test run.
@@ -40,7 +41,7 @@ func configureJestRecording(cmd *exec.Cmd) {
 		} `json:"configs"`
 	}
 	if err != nil || json.Unmarshal(output, &config) != nil || len(config.Configs) == 0 {
-		fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: could not inspect Jest configuration, leaving the runtime unchanged")
+		fmt.Fprintln(os.Stderr, "bktest: could not inspect Jest configuration, leaving the runtime unchanged")
 		return
 	}
 	// Older collectors have the OTel runtime but no dependency recorder.
@@ -58,7 +59,7 @@ func configureJestRecording(cmd *exec.Cmd) {
 	check := exec.Command("node", checkArgs...)
 	check.Env = cmd.Env
 	if check.Run() != nil {
-		fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: install buildkite-test-collector 1.18.0 or newer (1.18.0-beta.1 also works) to record Jest dependencies")
+		fmt.Fprintln(os.Stderr, "bktest: install buildkite-test-collector with Jest dependency recording support to record dependencies")
 		return
 	}
 	cmd.Args = append(cmd.Args, "--runtime=buildkite-test-collector/jest/runtime")
