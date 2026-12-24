@@ -16,6 +16,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runnerplugin"
 	"github.com/buildkite/bktest/v3/internal/runners/jest"
+	"github.com/kballard/go-shellquote"
 )
 
 type DependencyReceipt struct {
@@ -48,7 +49,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if s.repo == nil {
 		return nil, false
 	}
-	keys := []string{"runtime:node"}
+	keys := []string{"runtime:node", "run:cwd", "run:command"}
 	var extra []string
 	for _, name := range s.globalEnv {
 		extra = append(extra, "env:"+name)
@@ -132,12 +133,12 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 
 // FingerprintJestDependencies snapshots the merged receipts after the last
 // attempt. Keep the original records intact, including failures and retries.
-func (r *RunResult) FingerprintJestDependencies(root string) map[string]FingerprintedReceipt {
+func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedReceipt {
 	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
 	if len(r.Dependencies) == 0 {
 		return receipts
 	}
-	s := newSnapshot(root)
+	s := newSnapshot(root, command)
 	defer s.close()
 	root, _ = filepath.Abs(root)
 	globals, complete := s.jestGlobals(root)
@@ -213,6 +214,19 @@ func jestRecordDir(cmd *exec.Cmd) string {
 
 // Inline Jest configs can contain credentials and have no file to recheck.
 func jestConfigFile(args []string) (string, bool) {
+	// yarn and npm run package.json scripts, which can name the config.
+	var manifest struct{ Scripts map[string]string }
+	if data, err := os.ReadFile("package.json"); err == nil {
+		_ = json.Unmarshal(data, &manifest)
+	}
+	for i := 0; i < len(args); i++ {
+		words, err := shellquote.Split(manifest.Scripts[args[i]])
+		if err != nil {
+			return "", false
+		}
+		delete(manifest.Scripts, args[i])
+		args = append(args, words...)
+	}
 	for i, arg := range args {
 		flag, value, ok := strings.Cut(arg, "=")
 		if flag != "--config" && flag != "-c" {

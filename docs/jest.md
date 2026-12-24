@@ -38,6 +38,8 @@ By default, bktest tracks `jest.config.*` files with JavaScript, TypeScript or J
 
 The collector records local modules named in Jest's configuration for the runtime, test runner, test environment, global setup and teardown, transforms, resolver and snapshot resolver. Run the full suite when an untracked input changes, such as an environment set by `@jest-environment`, a `jest.preset.js`, or a nested `package.json` or `babel.config.*` outside the working directory and its parents. Files these modules or configs import outside Jest's test sandbox are untracked unless bktest also tracks them as shared files.
 
+Each record also covers the working directory and the configured test and retry commands. A separate `bktest plan` step must use the same ones as the step that records, or every test runs.
+
 Upgrading bktest or the collector does not invalidate older records. Until a record expires, it can still let a test skip even if it lacks a newly tracked input.
 
 ### Upload dependencies
