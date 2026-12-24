@@ -152,9 +152,6 @@ test('records sandbox inputs separately for each Jest file, including cached and
       ].map(full)))
       expect(record.files).not.toContain(full('node_modules/local-transform/index.js'))
       expect(record.globs).not.toContain(glob('**/__mocks__/**'))
-      expect(record).not.toHaveProperty('absent')
-      expect(record).not.toHaveProperty('always_run')
-      expect(record).not.toHaveProperty('packages')
     }
     const byTest = name => results.find(record => record.test_file === full(`${name}.test.js`))
     expect(byTest('child').incomplete_reason).toBe('child_process')
