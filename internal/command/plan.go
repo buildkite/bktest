@@ -277,7 +277,7 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 	// Older servers may reject the experimental request. Retry once
 	// without selection so an unrelated bad request still surfaces.
 	if _, rejected := errors.AsType[*api.BadRequestError](err); rejected && params.DependencyMap != nil {
-		printWarning(os.Stderr, "Test Engine rejected dependency selection. Requesting the full suite.")
+		printWarning(os.Stderr, "Test Engine rejected the result_history strategy. Requesting the full suite.")
 		params.Selection = nil
 		params.DependencyMap = nil
 		return apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
@@ -287,7 +287,7 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 
 func handlePlanError(cfg *config.Config, err error) error {
 	if cfg.SelectionStrategy == resultHistoryStrategy && errors.Is(err, api.ErrInvalidPlan) {
-		printWarn("Invalid plan", "Could not decode the dependency plan.")
+		printWarn("Invalid plan", "Could not decode the plan.")
 		return nil
 	}
 	return handleError(err)

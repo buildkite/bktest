@@ -52,25 +52,39 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return &api.DependencyMapParams{Fingerprints: fingerprints}
 }
 
-func configureJestRecording(cfg *config.Config) {
+func configureJestRecording(cfg *config.Config) bool {
 	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
-		return
+		return false
 	}
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	upload := cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
-	if upload {
+	var reason string
+	switch {
+	case pr != "" && pr != "false":
+		reason = "this is a pull request build"
+	case os.Getenv("BUILDKITE_TAG") != "":
+		reason = "this is a tag build"
+	case source != "webhook" && source != "schedule":
+		reason = fmt.Sprintf("the build was not triggered by a push or schedule (BUILDKITE_SOURCE=%q)", source)
+	case !cfg.OIDC:
+		reason = "Buildkite OIDC is disabled"
+	case cfg.JobID == "":
+		reason = "BUILDKITE_JOB_ID is missing"
+	case cfg.Branch == "":
+		reason = "BUILDKITE_BRANCH is missing"
+	default:
 		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
-			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
+			fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
 		}
-		return
+		return true
 	}
+	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Skipping Jest dependency upload: %s.\n", reason)
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
 	cfg.TestProcessEnv[flag] = "0"
+	return false
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {
@@ -83,7 +97,11 @@ func hasDependencyResult(result *runner.RunResult) bool {
 }
 
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if cfg.JobID == "" || !hasDependencyResult(result) {
+	if !hasDependencyResult(result) {
+		stats := result.Statistics()
+		if stats.PassedOnFirstRun+stats.PassedOnRetry+stats.MutedPassed+stats.Failed+stats.MutedFailed > 0 {
+			fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: Warning: No Jest dependencies uploaded because no test file results matched the dependency map. Check that Jest and bktest use the same checkout paths.")
+		}
 		return nil
 	}
 
@@ -91,7 +109,8 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err != nil {
 		return err
 	}
-	body, err := dependencyMap(result.FingerprintJestDependencies(root), prefix)
+	receipts := result.FingerprintJestDependencies(root)
+	body, err := dependencyMap(receipts, prefix)
 	if err != nil {
 		return err
 	}
@@ -105,7 +124,27 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if token == "" {
 		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
-	return client.UploadDependencies(ctx, token, body)
+	if err := client.UploadDependencies(ctx, token, body); err != nil {
+		return err
+	}
+	var incomplete, withResult, noRecord int
+	for _, receipt := range receipts {
+		reasons := receipt.IncompleteReasons()
+		if len(reasons) > 0 {
+			incomplete++
+		}
+		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
+			withResult++
+			if slices.Contains(reasons, "no_record") {
+				noRecord++
+			}
+		}
+	}
+	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Uploaded dependencies for %d test files (%d incomplete)\n", len(receipts), incomplete)
+	if withResult > 0 && noRecord*10 >= withResult*9 {
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: Missing dependency records for %d of %d Jest test files with results (no_record). Check that Jest uses the runtime buildkite-test-collector/jest/runtime from buildkite-test-collector 1.18.0 or newer.\n", noRecord, withResult)
+	}
+	return nil
 }
 
 // The exit status ignores upload failures, so the annotation is what makes them visible.

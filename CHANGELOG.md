@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Show in the job log how many Jest dependency records were uploaded or why the upload was skipped. Warn when Jest ran tests but few or no dependency records were found.
 - Let idle `bktest pool run` jobs finish early when Test Scheduler says the pool no longer needs them.
 - Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs. The summary shows how many tests Test Engine selected for each reason.
 - Speed up Jest dependency fingerprinting on large checkouts, including Jest projects with roots in subfolders. Checkout-wide searches keep going past unreadable folders and links that point outside the checkout.
