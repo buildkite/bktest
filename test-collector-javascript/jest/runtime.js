@@ -22,7 +22,7 @@ const extend = (Base) => class BuildkiteTestEngineRuntime extends Base {
   constructor(config, environment, ...rest) {
     super(config, environment, ...rest)
     const [, , , , testPath, globalConfig] = rest
-    if (process.env.BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES === '1' && !this._buildkiteRecord) {
+    if (process.env.BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES === '1' && !this._buildkiteRecord) {
       try {
         this._buildkiteRecord = require('./dependencyRecorder')(this, config, testPath, globalConfig, load('jest-runtime/package.json').version)
       } catch (error) {

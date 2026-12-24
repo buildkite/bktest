@@ -39,7 +39,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
         ...process.env, BUILDKITE_TEST_COLLECTOR_OTEL_SETTINGS: undefined,
         NODE_PATH: [path.dirname(path.dirname(jestRequire.resolve('jest-runtime/package.json'))), process.env.NODE_PATH]
           .filter(Boolean).join(path.delimiter),
-        BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES: enabled,
+        BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES: enabled,
         BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: 'records',
       },
     })

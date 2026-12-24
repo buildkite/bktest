@@ -13,7 +13,7 @@ import (
 func TestJestDependenciesWithoutFreshReport(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
-	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')
@@ -44,7 +44,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults: [{name: file, sta
 
 func TestJestDependencyMutedFailures(t *testing.T) {
 	t.Chdir(t.TempDir())
-	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const retry = process.argv[3] === '--testNamePattern'
 const testResults = []
@@ -109,7 +109,7 @@ require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRun
 
 func TestJestDependencyReceipts(t *testing.T) {
 	t.Chdir(t.TempDir())
-	t.Setenv("BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES", "1")
+	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')

@@ -7,6 +7,7 @@
 - Show why a [Jest dependency upload](./docs/jest.md#upload-dependencies) failed: print Test Engine's reason in the job log and add a warning annotation to the build.
 - Track nested Jest configs and TypeScript configs as shared dependencies so changes can rerun affected suites.
 - Let Jest suites [replace the default shared files and track environment variables](./docs/jest.md#set-shared-inputs) for dependency-based test selection.
+- ⚠️ **BREAKING:** Rename `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES` to `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES` and stop recording Jest dependencies outside Buildkite. Set the new name only on the branches your suite's [OIDC policy trusts](./docs/jest.md#upload-dependencies), and update `buildkite-test-collector` at the same time.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
