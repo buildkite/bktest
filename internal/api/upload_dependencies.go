@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -41,7 +42,8 @@ func (c *Client) uploadDependencies(ctx context.Context, token string, body []by
 	req.Header.Set("Content-Encoding", "gzip")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return true, err
+		var certErr *tls.CertificateVerificationError
+		return !errors.As(err, &certErr), err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusAccepted {

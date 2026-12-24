@@ -60,7 +60,7 @@ steps:
 
 If any file passed or failed, bktest sends a map of paths, fingerprints and outcomes after the final attempt, in several parts if it's too large for one upload. It retries when Test Engine is unavailable. If the upload still fails, bktest prints Test Engine's reason in the job log and adds a warning annotation to the build, without changing the exit status. Recording doesn't change which tests run.
 
-Test Engine doesn't store dependencies for test paths longer than 512 bytes. bktest lists those files in the job log, and they always run.
+Test Engine doesn't store dependencies for test paths longer than 512 bytes, or for a test file whose dependencies don't fit in one upload. bktest lists those files in the job log and uploads the rest.
 
 ### Set shared inputs
 

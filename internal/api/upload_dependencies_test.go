@@ -1,9 +1,12 @@
 package api
 
 import (
+	"crypto/tls"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,4 +51,26 @@ func TestUploadDependenciesRetriesServerErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUploadDependenciesDoesNotRetryCertificateErrors(t *testing.T) {
+	original := initialDelay
+	initialDelay = time.Millisecond
+	t.Cleanup(func() { initialDelay = original })
+
+	var handshakes atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		handshakes.Add(1)
+		return nil, nil
+	}}
+	server.StartTLS()
+	defer server.Close()
+
+	client := NewClient(ClientConfig{UploadBaseURL: server.URL})
+	err := client.UploadDependencies(t.Context(), "token", []byte("map"))
+	var certErr *tls.CertificateVerificationError
+	assert.ErrorAs(t, err, &certErr)
+	assert.Equal(t, int32(1), handshakes.Load())
 }

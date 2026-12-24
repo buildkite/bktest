@@ -88,19 +88,22 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if cfg.JobID == "" || !hasDependencyResult(result) {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
 
 	root, err := checkoutRoot()
 	if err != nil {
 		return err
 	}
 	receipts := result.FingerprintJestDependencies(root)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	warnLongSelectors(receipts)
 	bodies, uploaded, err := dependencyUploads(receipts, prefix, maxUploadSize)
 	if err != nil || len(bodies) == 0 {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
 	// Collector and API tokens may be static. Only a job token proves provenance.
 	token, err := cfg.RequestOIDCToken(ctx)
 	if err != nil {
