@@ -26,13 +26,13 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. bktest records dependencies only on Buildkite jobs that can [upload them to Test Engine](#upload-dependencies).
+> Dependency recording is experimental. Set the flag only for `bktest run` jobs that can [upload to Test Engine](#upload-dependencies). `bktest pool run` doesn't upload.
 
-Install `buildkite-test-collector` with Jest dependency recording support and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
+Install `buildkite-test-collector` 1.18.0 or later and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
 For `npx jest` and `jest`, bktest supplies the collector runtime unless any project already sets a runtime. For wrappers such as `yarn test`, set `runtime: 'buildkite-test-collector/jest/runtime'` in Jest's configuration. To keep a custom runtime, export `require('buildkite-test-collector/jest/runtime').extend(MyRuntime)` from your runtime module.
 
-The collector writes one JSON record per test file to `<rootDir>/tmp/jest-depmap/records`. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change the directory. Start each run with an empty directory and keep full records when `--testNamePattern` retries produce partial ones.
+The collector writes one JSON record per test file, in a new `attempt-*` directory under `tmp/jest-depmap/records` for each attempt. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change `tmp/jest-depmap/records`.
 
 By default, bktest tracks `jest.config.*` files with JavaScript, TypeScript or JSON extensions, `tsconfig*.json`, `.babelrc*` and `.babelignore` across the checkout. It also checks for `babel.config.*`, `package.json` and lockfiles in the working directory and its parents up to the checkout root.
 
@@ -42,7 +42,7 @@ Each record also covers the working directory and the configured test and retry 
 
 A test file runs every time if something it reads changes during the run, or if it looks for a missing file in a directory that changes during the run. Write reports to a directory your tests don't read, such as `tmp`.
 
-Upgrading bktest or the collector does not invalidate older records. A record can still let a test skip for up to seven days after the record was written, even if it lacks a newly tracked input.
+Upgrading bktest or the collector does not invalidate older records. Until a record expires, it can still let a test skip even if it lacks a newly tracked input.
 
 ### Upload dependencies
 
@@ -99,7 +99,7 @@ Separate environment variable names with commas or whitespace, such as `TZ,NODE_
 
 Set the same environment list and values for recording and planning. `bktest run` plans in the same job. With a separate `bktest plan` step, a missing list entry or a different value counts as changed. An unset variable differs from one set to an empty string.
 
-Adding an input, including by restoring the defaults, does not invalidate older records. A full run forces every test to run in that build, but later builds can still skip tests based on matching records that lack the new input. Keep running the full suite until those records expire if you need to prevent such skips. Each record expires seven days after it was written.
+Adding an input, including by restoring the defaults, does not invalidate older records. A full run forces every test to run in that build, but later builds can still skip tests based on matching records that lack the new input. Keep running the full suite until those records expire if you need to prevent such skips.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:
