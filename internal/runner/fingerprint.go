@@ -3,21 +3,26 @@ package runner
 import (
 	"bytes"
 	"crypto/sha1" // #nosec G505 -- Git's SHA-1 object format.
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"drjosh.dev/zzglob"
 	"github.com/buildkite/bktest/v3/internal/debug"
 )
+
+var globalEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // FingerprintDependencies evaluates repository-relative keys for a new build.
 // Missing answers must count as changed, never as matching an absent file.
@@ -44,13 +49,19 @@ func (s *snapshot) values(keys []string) map[string]string {
 type snapshot struct {
 	repo      *os.Root
 	cache     map[string]string
+	globalEnv []string
 	globFS    *globFilesystem
 	globPaths func() ([]string, error)
 }
 
 func newSnapshot(root string) *snapshot {
 	repo, _ := os.OpenRoot(root) // An unavailable checkout yields no answers.
-	return &snapshot{repo: repo, cache: make(map[string]string)}
+	globalEnv := strings.FieldsFunc(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV"), func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
+	return &snapshot{
+		repo: repo, cache: make(map[string]string), globalEnv: globalEnv,
+	}
 }
 
 func (s *snapshot) close() {
@@ -77,6 +88,19 @@ func (s *snapshot) fingerprint(key string) string {
 		return strings.TrimSpace(string(version))
 	}
 	kind, name, ok := strings.Cut(key, ":")
+	if kind == "env" && ok {
+		// Planning keys come from the server; only hash names the job opted into.
+		if !slices.Contains(s.globalEnv, name) || !globalEnvName.MatchString(name) {
+			return ""
+		}
+		value, set := os.LookupEnv(name)
+		if !set {
+			return "absent"
+		}
+		digest := sha256.Sum256([]byte(value))
+		// Keep the width of other fingerprints for the server's insert-size estimate.
+		return fmt.Sprintf("%x", digest[:sha1.Size])
+	}
 	if !ok || !fs.ValidPath(name) || strings.ContainsRune(name, 0) {
 		return ""
 	}

@@ -6,6 +6,7 @@
 - Fix stale test results and Jest dependency records when a test command exits without writing a new report. If the report path is a symlink, `bktest run` warns and leaves it in place.
 - Show why a [Jest dependency upload](./docs/jest.md#upload-dependencies) failed: print Test Engine's reason in the job log and add a warning annotation to the build.
 - Track nested Jest configs and TypeScript configs as shared dependencies so changes can rerun affected suites.
+- Let Jest suites [replace the default shared files and track environment variables](./docs/jest.md#set-shared-inputs) for dependency-based test selection.
 
 ## 3.10.0 - 2026-12-17
 - Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
