@@ -51,18 +51,17 @@ func TestFetchDependencyFingerprints(t *testing.T) {
 		assert.Equal(t, "GET", r.Method)
 		assert.Equal(t, "/v2/analytics/organizations/org/suites/suite/dependency_map/keys", r.URL.Path)
 		assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
-		assert.Equal(t, "flags + &", r.URL.Query().Get("variant"))
 		assert.Equal(t, "packages/web/", r.URL.Query().Get("location_prefix"))
 		json.NewEncoder(w).Encode(map[string][]string{"keys": keys})
 	}))
 	defer server.Close()
 	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org", AccessToken: "token"})
-	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/")
+	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "packages/web/")
 	require.NoError(t, err)
 	require.Equal(t, recorded, got)
 
 	require.NoError(t, os.WriteFile("a.js", []byte("changed"), 0600))
-	got, err = FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/")
+	got, err = FetchDependencyFingerprints(t.Context(), client, "suite", "packages/web/")
 	require.NoError(t, err)
 	assert.Equal(t, result.FingerprintJestDependencies(root)["a.js"].Fingerprints, got)
 	assert.NotEqual(t, recorded["file:packages/web/a.js"], got["file:packages/web/a.js"])
@@ -77,7 +76,7 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	}))
 	defer server.Close()
 	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org"})
-	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "", "")
+	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{}, got)
 }
@@ -119,7 +118,6 @@ func TestResultHistorySelection(t *testing.T) {
 		{"run", keys, selected, "b c"},
 		{"plan then cached run", keys, selected, "b c"},
 		{"pass_only", keys, selected, "b c"},
-		{"any_pass", keys, selected, "b c"},
 		{"metadata opt-out", keys, selected, "b c"},
 		{"nothing selected", keys, zero, ""},
 		{"error plan", keys, `{"tasks":{}}`, "a b c"},
@@ -193,7 +191,7 @@ func TestResultHistorySelection(t *testing.T) {
 					assert.JSONEq(t, `{"selectors":[{"value":"a"},{"value":"b"},{"value":"c"}]}`, string(body["tests"]))
 					if tc.lookup == keys && posts == 1 {
 						want := `{"strategy":"result_history"}`
-						if tc.name == "pass_only" || tc.name == "any_pass" {
+						if tc.name == "pass_only" {
 							want = `{"strategy":"result_history","params":{"skip":"` + tc.name + `"}}`
 						}
 						assert.JSONEq(t, want, string(body["selection"]))
@@ -222,7 +220,7 @@ func TestResultHistorySelection(t *testing.T) {
 				t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 			} else {
 				cfg.SelectionStrategy = "result_history"
-				if tc.name == "pass_only" || tc.name == "any_pass" {
+				if tc.name == "pass_only" {
 					cfg.SelectionParams = map[string]string{"skip": tc.name}
 				}
 			}
@@ -270,7 +268,6 @@ echo mocktoken
 	t.Setenv("BUILDKITE", "true")
 	t.Setenv("BUILDKITE_JOB_ID", "job")
 	t.Setenv("BUILDKITE_TEST_ENGINE_OIDC", "true")
-	t.Setenv("BUILDKITE_PIPELINE_DEFAULT_BRANCH", "main")
 	t.Setenv("BUILDKITE_SOURCE", "webhook")
 	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
 	t.Setenv("BUILDKITE_TAG", "")
@@ -310,7 +307,6 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped"},
 		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing"},
 		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", ""},
-		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk"},
 		{"local run", 0, 0, "BUILDKITE", ""},
 		{"no OIDC", 0, 0, "BUILDKITE_TEST_ENGINE_OIDC", "false"},
 		{"missing job ID", 0, 0, "BUILDKITE_JOB_ID", ""},
@@ -357,7 +353,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 				TestRunner: "jest", ResultPath: "result.json", MaxRetries: tc.retries,
 				TestCommand: "node run.js first {{resultPath}} {{testExamples}}", RetryCommand: "node run.js retry {{resultPath}} {{testNamePattern}}",
 				ServerBaseURL: server.URL, UploadBaseURL: server.URL, Identifier: "plan", Parallelism: 1,
-				JobID: os.Getenv("BUILDKITE_JOB_ID"), Branch: "main", OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
+				JobID: os.Getenv("BUILDKITE_JOB_ID"), OrganizationSlug: "org", SuiteSlug: "suite", LocationPrefix: "app/",
 				OIDC: os.Getenv("BUILDKITE_TEST_ENGINE_OIDC") == "true", BuildkiteAgentCommand: agent, AccessToken: "api", UploadToken: "static",
 			}
 			err := Run(t.Context(), cfg, "tests.txt")

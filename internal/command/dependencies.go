@@ -24,11 +24,11 @@ import (
 
 // FetchDependencyFingerprints is experimental. Only explicit callers fetch keys;
 // recording dependencies does not opt a build into reading them.
-func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, variant, locationPrefix string) (map[string]string, error) {
+func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, locationPrefix string) (map[string]string, error) {
 	// Don't spend the full plan retry budget on an optional lookup.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	keys, err := client.FetchDependencyKeys(ctx, suiteSlug, variant, locationPrefix)
+	keys, err := client.FetchDependencyKeys(ctx, suiteSlug, locationPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteS
 const resultHistoryStrategy = "result_history"
 
 func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) *api.DependencyMapParams {
-	fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, "", cfg.LocationPrefix)
+	fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix)
 	if err != nil || len(fingerprints) == 0 {
 		printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
 		return nil
@@ -53,14 +53,14 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return &api.DependencyMapParams{Fingerprints: fingerprints}
 }
 
-func configureJestRecording(cfg *config.Config) {
+func configureJestUpload(cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
 		return
 	}
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	upload := cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
+	upload := cfg.OIDC && cfg.JobID != "" &&
 		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
 	if upload {
 		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
@@ -85,7 +85,7 @@ func hasDependencyResult(result *runner.RunResult) bool {
 }
 
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if cfg.JobID == "" || !hasDependencyResult(result) {
+	if !hasDependencyResult(result) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)

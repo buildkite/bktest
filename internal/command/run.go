@@ -51,7 +51,7 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 	defer drainRelay()
 
-	configureJestRecording(cfg)
+	configureJestUpload(cfg)
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
 		return err

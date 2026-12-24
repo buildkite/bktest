@@ -11,13 +11,10 @@ import (
 )
 
 // FetchDependencyKeys returns an empty slice only when the suite has no matching records.
-func (c *Client) FetchDependencyKeys(ctx context.Context, suiteSlug, variant, locationPrefix string) ([]string, error) {
+func (c *Client) FetchDependencyKeys(ctx context.Context, suiteSlug, locationPrefix string) ([]string, error) {
 	endpoint := fmt.Sprintf("%s/v2/analytics/organizations/%s/suites/%s/dependency_map/keys",
 		strings.TrimRight(c.ServerBaseURL, "/"), url.PathEscape(c.OrganizationSlug), url.PathEscape(suiteSlug))
 	query := url.Values{}
-	if variant != "" {
-		query.Set("variant", variant)
-	}
 	if locationPrefix != "" {
 		query.Set("location_prefix", locationPrefix)
 	}
