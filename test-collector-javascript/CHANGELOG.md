@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jest: record inputs that dependency recording missed, such as copied directories, linked workspace packages, package entry points, modules loaded by transforms and servers started by global setup.
 - Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
 - Jest: record local modules named in Jest config for runtimes, test runners, environments, global setup and teardown, transforms and resolvers.
 - ⚠️ **BREAKING:** Jest: record dependencies when `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1` instead of `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Use it with bktest, which uploads the records.

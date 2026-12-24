@@ -27,7 +27,7 @@ const failureCause = (error, lastErrorStatus) => {
 const createExporter = ({ sdk, endpoint, token, runKey, stream, metrics, directory }) => {
   const controller = new AbortController()
   const { Agent } = require(new URL(endpoint).protocol === 'https:' ? 'https' : 'http')
-  const agent = new Agent({ keepAlive: true, timeout: EXPORT_TIMEOUT_MILLISECONDS, signal: controller.signal })
+  const agent = new Agent({ keepAlive: true, timeout: EXPORT_TIMEOUT_MILLISECONDS, signal: controller.signal, buildkiteTestCollector: true })
   let lastErrorStatus
   const addRequest = agent.addRequest.bind(agent)
   agent.addRequest = (request, ...args) => {

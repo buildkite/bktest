@@ -33,7 +33,9 @@ test('records sandbox inputs separately for each Jest file, including cached and
     },
   }
   const run = (enabled, ...args) => {
-    const rootConfig = { rootDir: cwd, globalSetup: '<rootDir>/../root-setup.js', projects: [config] }
+    const rootConfig = {
+      rootDir: cwd, globalSetup: '<rootDir>/../root-setup.js', reporters: ['default', '<rootDir>/reporter.js'], projects: [config],
+    }
     const result = spawnSync(process.execPath, [jestBin, '--runInBand', '--config', JSON.stringify(rootConfig), ...args], {
       cwd, encoding: 'utf8', env: {
         ...process.env, BUILDKITE_TEST_COLLECTOR_OTEL_SETTINGS: undefined,
@@ -53,8 +55,19 @@ test('records sandbox inputs separately for each Jest file, including cached and
       'test-runner.js': `module.exports = require(${JSON.stringify(jestRequire.resolve('jest-circus/runner'))})`,
       'environment.js': `module.exports = require(${JSON.stringify(require.resolve('jest-environment-node'))}).TestEnvironment`,
       'node_modules/local-transform/index.js': 'exports.process = code => ({ code })',
-      '../root-setup.js': 'module.exports = () => {}',
-      'global-teardown.js': 'module.exports = () => {}',
+      '../root-setup.js': `module.exports = () => new Promise(resolve => {
+        global.server = require('http').createServer((_, response) => response.end('shared'))
+        global.server.listen(0, '127.0.0.1', () => {
+          process.env.SHARED_SERVER = 'http://127.0.0.1:' + global.server.address().port
+          resolve()
+        })
+      })`,
+      'global-teardown.js': `require('./teardown-helper'); module.exports = () => {
+        global.server.closeAllConnections()
+        global.server.close()
+      }`,
+      'teardown-helper.js': '',
+      'reporter.js': 'module.exports = class {}',
       'resolver.js': 'module.exports = (request, options) => options.defaultResolver(request, options)',
       'snapshot-resolver.js': `
         const path = require('path')
@@ -72,12 +85,15 @@ test('records sandbox inputs separately for each Jest file, including cached and
       '__mocks__/manual.js': 'module.exports = 7',
       'mapped.js': 'throw Error()',
       'data.json': '42',
-      'library/package.json': '{"main":"entry.js"}',
+      'library/package.json': '{"main":"entry"}',
       'library/entry.js': 'module.exports = 123',
       '[slug].js': 'module.exports = 5',
       '../shared.txt': 'shared',
       'node_modules/@scope/pkg/index.js': 'module.exports = 42',
       'node_modules/@scope/pkg/auto.js': 'module.exports = () => 7',
+      'fixture/node_modules/nested/index.js': 'module.exports = 9',
+      '../workspace/index.js': 'module.exports = 8',
+      '../workspace/data.txt': 'data',
       'src/load.js': `module.exports = require('@scope/pkg')`,
       'inputs.test.js': `
         jest.mock('@scope/pkg/auto')
@@ -107,11 +123,56 @@ test('records sandbox inputs separately for each Jest file, including cached and
           if (fs.globSync) expect(fs.globSync('*.json')).toContain('data.json')
           fs.writeFileSync('generated', 'text')
           expect(fs.readFileSync('generated', 'utf8')).toBe('text')
+          const read = async stream => { for await (const chunk of stream) return String(chunk) }
+          const stream = new fs.ReadStream('stream.txt')
+          expect(await read(stream)).toBe('stream')
+          expect(stream.constructor).toBe(fs.ReadStream)
+          expect(fs.ReadStream).toBe(fs.FileReadStream)
+          fs.appendFileSync('logs/out', 'x')
+          fs.mkdirSync('build/out', { recursive: true })
+          if (fs.openAsBlob) expect(await (await fs.openAsBlob('blob.txt')).text()).toBe('blob')
+          if (process.getBuiltinModule) {
+            expect(process.getBuiltinModule('node:fs').readFileSync('builtin.txt', 'utf8')).toBe('builtin')
+          }
+          expect(fs.readFileSync('append.txt', { encoding: 'utf8', flag: 'a+' })).toBe('append')
+          expect(require('./fixture/node_modules/nested')).toBe(9)
+          expect(fs.readFileSync('node_modules/workspace/data.txt', 'utf8')).toBe('data')
           const dir = fs.mkdtempSync('../scratch-')
+          fs.copyFileSync('copied.txt', dir + '/copied.txt')
+          fs.symlinkSync(require('path').resolve('linked.txt'), dir + '/linked.txt')
+          expect(fs.readdirSync(dir)).toEqual(['copied.txt', 'linked.txt'])
+          fs.rmSync(dir, { recursive: true })
+          fs.mkdirSync(dir)
           expect(fs.readdirSync(dir)).toEqual([])
           expect(fs.existsSync(dir + '/missing')).toBe(false)
           expect(fs.existsSync(dir + '-sibling')).toBe(false)
         })`,
+      'logs/.gitkeep': '', 'stream.txt': 'stream', 'blob.txt': 'blob', 'builtin.txt': 'builtin', 'append.txt': 'append',
+      'copied.txt': 'copied', 'linked.txt': 'linked', 'tree/file.txt': 'tree',
+      'copy.test.js': `test('copy', () => {
+        const fs = require('fs')
+        fs.cpSync('tree', fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'tree-')), { recursive: true })
+      })`,
+      'parent.test.js': `test('parent of a link', () => {
+        expect(require('fs').readFileSync('node_modules/workspace/../shared.txt', 'utf8')).toBe('shared')
+      })`,
+      // Jest shares its keep-alive agent between files, so each of these also reuses a connection.
+      ...Object.fromEntries(['network', 'reused'].map(name => [`${name}.test.js`, `test('network', async () => {
+        const text = await new Promise((resolve, reject) => require('http')
+          .get(process.env.SHARED_SERVER, response => response.on('data', data => resolve(String(data)))).on('error', reject))
+        expect(text).toBe('shared')
+      })`])),
+      'own-server.test.js': `test('own server', async () => {
+        const closed = require('net').createServer()
+        await new Promise(resolve => closed.listen(0, resolve))
+        await new Promise(resolve => closed.close(resolve))
+        closed.address = () => { throw Error() }
+        const server = require('http').createServer((_, response) => response.end('own'))
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+        expect(await (await fetch('http://127.0.0.1:' + server.address().port)).text()).toBe('own')
+        server.closeAllConnections()
+        await new Promise(resolve => server.close(resolve))
+      })`,
       'worker.test.js': `test('worker', () => expect(require('node:worker_threads').isMainThread).toBe(true))`,
       'recursive.test.js': `test('recursive', () => {
         expect(require('fs').readdirSync('__mocks__', { recursive: true })).toContain('manual.js')
@@ -130,12 +191,13 @@ test('records sandbox inputs separately for each Jest file, including cached and
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, body)
     }
+    fs.symlinkSync('../../workspace', path.join(cwd, 'node_modules/workspace'), 'junction')
     // Jest 29 and 30 require different snapshot headers in CI.
     run('0', '--updateSnapshot', '--testNamePattern=^inputs$', 'inputs.test.js')
     expect(fs.existsSync(output)).toBe(false)
     expect(run('1')).toContain('Jest dependency recorder')
     const results = records()
-    expect(results).toHaveLength(5)
+    expect(results).toHaveLength(10)
     for (const record of results) {
       expect(record).toMatchObject({
         test_runner: 'jest',
@@ -143,6 +205,10 @@ test('records sandbox inputs separately for each Jest file, including cached and
         runtime_version: process.versions.node,
         recorder_version: '3',
         partial_run: false,
+        config_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+        root_dir: cwd,
+        modules: expect.arrayContaining([full('../root-setup.js'), full('global-teardown.js'), full('reporter.js')]),
+        projects: [''],
         files: expect.arrayContaining([record.test_file, full('setup.js'), full('factory.js'), full('second/shared/index.js')]),
         globs: expect.arrayContaining([lookup('first/shared'), lookup('second/shared'), glob('__mocks__/factory{,.*}')]),
       })
@@ -160,6 +226,11 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(byTest('child').incomplete_reason).toBe('child_process')
     expect(byTest('worker').incomplete_reason).toBe('worker_thread')
     expect(byTest('recursive').incomplete_reason).toBe('recursive_directory_read')
+    expect(byTest('copy').incomplete_reason).toBe('recursive_directory_read')
+    expect(byTest('parent').incomplete_reason).toBe('unreadable_dependency')
+    expect(byTest('network').incomplete_reason).toBe('network')
+    expect(byTest('reused').incomplete_reason).toBe('network')
+    expect(byTest('own-server').incomplete_reason).toBeNull()
     expect(byTest('error').incomplete_reason).toBe('recorder_error')
     const inputs = byTest('inputs')
     const packageMock = glob('**/__mocks__/@scope/pkg/auto{.*,/index.*}')
@@ -171,6 +242,13 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(inputs.incomplete_reason).toBeNull()
     expect(inputs.files).toEqual(expect.arrayContaining(['manual.js', '__mocks__/manual.js', 'mapped.js', 'data.json', '../shared.txt'].map(full)))
     expect(inputs.files).not.toContain(full('generated'))
+    expect(inputs.files).toEqual(expect.arrayContaining([
+      'stream.txt', ...(fs.openAsBlob ? ['blob.txt'] : []), ...(process.getBuiltinModule ? ['builtin.txt'] : []),
+      'append.txt', 'copied.txt', 'linked.txt', 'fixture/node_modules/nested/index.js', '../workspace/data.txt', 'logs',
+    ].map(full)))
+    expect(inputs.missing).toContain(full('optional'))
+    expect(inputs.missing).not.toContain(full('data.json'))
+    expect(inputs.globs).toEqual(expect.arrayContaining([lookup('library/entry'), glob('build'), glob('build/out')]))
     expect(inputs.globs).toEqual(expect.arrayContaining([lookup('missing'), lookup('first/local'), glob('second/local{,.*}')]))
     expect(inputs.globs).toContain(`${glob('.')}/\\[slug\\]{,.*}`)
     if (fs.globSync) expect(inputs.globs).toContain(glob('*.json'))
@@ -181,7 +259,7 @@ test('records sandbox inputs separately for each Jest file, including cached and
     expect(inputs.files).not.toContain(path.join(repo, scratch, 'missing'))
     expect(inputs.files).toContain(path.join(repo, scratch + '-sibling'))
     if (version.startsWith('29.')) expect(inputs.globs).toContain(lookup('src/lib/@scope/pkg'))
-    expect(inputs.dirs).toEqual([cwd])
+    expect(inputs.dirs).toEqual(expect.arrayContaining([cwd, full('fixture/node_modules')]))
     expect(inputs.files).not.toContain(full('node_modules/@scope/pkg/index.js'))
 
     run('1', '--testNamePattern=filesystem', 'inputs.test.js')
