@@ -26,7 +26,6 @@ type DependencyReceipt struct {
 	FailedOnAnyAttempt bool
 	RecorderVersions
 	Files, Globs, Dirs []string
-	RecorderMS         float64
 	reasons            []string
 	full               bool
 	fileError          bool
@@ -202,7 +201,6 @@ type jestRecord struct {
 	PartialRun         *bool  `json:"partial_run"`
 	Files, Globs, Dirs []string
 	IncompleteReason   json.RawMessage `json:"incomplete_reason"`
-	RecorderMS         float64         `json:"recorder_ms"`
 }
 
 // A previous job's full record must never cover a missing or filtered run.
@@ -435,7 +433,6 @@ func (d *DependencyReceipt) merge(record jestRecord) {
 		}
 	}
 	d.RecorderVersions = record.RecorderVersions
-	d.RecorderMS += record.RecorderMS
 	d.full = d.full || !*record.PartialRun
 	d.Files = append(d.Files, record.Files...)
 	d.Globs = append(d.Globs, record.Globs...)

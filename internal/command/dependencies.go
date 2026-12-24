@@ -26,11 +26,11 @@ import (
 
 // FetchDependencyFingerprints is experimental. Only explicit callers fetch keys;
 // recording dependencies does not opt a build into reading them.
-func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, variant, locationPrefix, command string) (map[string]string, error) {
+func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, locationPrefix, command string) (map[string]string, error) {
 	// Don't spend the full plan retry budget on an optional lookup.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	keys, err := client.FetchDependencyKeys(ctx, suiteSlug, variant, locationPrefix)
+	keys, err := client.FetchDependencyKeys(ctx, suiteSlug, locationPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 			printWarning(os.Stderr, "This job uploads Jest dependencies. Requesting the full suite.")
 			return nil
 		}
-		fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, "", cfg.LocationPrefix, testCommands(cfg))
+		fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix, testCommands(cfg))
 		if err != nil || len(fingerprints) == 0 {
 			printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
 			return nil
@@ -81,11 +81,11 @@ const uploadDependenciesFlag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 func uploadsJestDependencies(cfg *config.Config) bool {
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	return cfg.TestRunner == "jest" && os.Getenv(uploadDependenciesFlag) == "1" && cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
+	return cfg.TestRunner == "jest" && os.Getenv(uploadDependenciesFlag) == "1" && cfg.OIDC && cfg.JobID != "" &&
 		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
 }
 
-func configureJestRecording(cfg *config.Config) {
+func configureJestUpload(cfg *config.Config) {
 	if cfg.TestRunner != "jest" || os.Getenv(uploadDependenciesFlag) != "1" {
 		return
 	}
@@ -112,7 +112,7 @@ func hasDependencyResult(result *runner.RunResult) bool {
 }
 
 func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
-	if cfg.JobID == "" || !hasDependencyResult(result) {
+	if !hasDependencyResult(result) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
