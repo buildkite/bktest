@@ -40,8 +40,6 @@ The collector records local modules named in Jest's configuration for the runtim
 
 Each record also covers the working directory and the configured test and retry commands. A separate `bktest plan` step must use the same ones as the step that records, or every test runs.
 
-A test file runs every time if something it reads changes during the run, or if it looks for a missing file in a directory that changes during the run. Write reports to a directory your tests don't read, such as `tmp`.
-
 Upgrading bktest or the collector does not invalidate older records. Until a record expires, it can still let a test skip even if it lacks a newly tracked input.
 
 ### Upload dependencies

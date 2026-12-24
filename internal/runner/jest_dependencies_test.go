@@ -110,8 +110,7 @@ require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRun
 func TestJestDependencyReceipts(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
-	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "tmp/records")
-	require.NoError(t, os.Mkdir("tmp", 0755))
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
 	require.NoError(t, os.WriteFile("package.json", []byte(`{"scripts": {"unit": "node run.js --config custom.cjs"}}`), 0600))
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')
@@ -152,7 +151,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	j := NewJest(RunnerConfig{
 		TestCommand:      "node run.js {{resultPath}} unit {{testExamples}}",
 		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}} -c=retry.cjs",
-		ResultPath:       "tmp/result.json",
+		ResultPath:       "result.json",
 	})
 	cases := []plan.TestCase{
 		{Format: plan.TestCaseFormatSelector, Value: "./a/same.js"}, {Path: "missed.js"},
@@ -214,7 +213,9 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	require.NoError(t, os.Mkdir(first, 0755))
 	fingerprinted = r.FingerprintJestDependencies(root, "")
 	got = fingerprinted[d.Selector]
-	assert.Equal(t, []string{"unreadable_dependency"}, got.IncompleteReasons(), "created after the test looked for it")
+	assert.Empty(t, got.IncompleteReasons())
+	assert.Equal(t, "directory", got.Fingerprints["file:first"])
+	assert.Equal(t, emptyBlob, got.Fingerprints["dir:first"])
 
 	require.NoError(t, os.Remove(first))
 	require.NoError(t, os.WriteFile(first, nil, 0600)) // Can't list a regular file.

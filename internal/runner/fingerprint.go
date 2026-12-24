@@ -10,14 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -29,7 +27,6 @@ var globalEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // FingerprintDependencies evaluates repository-relative keys for a new build.
 // Missing answers must count as changed, never as matching an absent file.
-// command is the configured test and retry commands.
 func FingerprintDependencies(root, command string, keys []string) map[string]string {
 	s := newSnapshot(root, command)
 	defer s.close()
@@ -54,7 +51,6 @@ type snapshot struct {
 	root      string
 	repo      *os.Root
 	command   string
-	started   time.Time // Set after a test run, when a later change hides what the tests read.
 	cache     map[string]string
 	globalEnv []string
 	globFS    *globFilesystem
@@ -143,7 +139,7 @@ func (s *snapshot) fingerprint(key string) string {
 		if info.IsDir() {
 			return "directory"
 		}
-		if !info.Mode().IsRegular() || s.changed(name) {
+		if !info.Mode().IsRegular() {
 			return ""
 		}
 		file, err := s.repo.Open(name)
@@ -151,25 +147,20 @@ func (s *snapshot) fingerprint(key string) string {
 			return ""
 		}
 		defer file.Close()
-		id := gitBlobID(file, info.Size())
-		// Tests can also see the owner's permissions and where a symlink leads.
-		real, mode := s.realPath(name), info.Mode()&0o700
-		if id != "" && (real != name || mode != 0o600) {
-			return textID(fmt.Sprintf("%s %s %s", id, mode, real))
-		}
-		return id
+		return gitBlobID(file, info.Size())
 	case "dir":
 		entries, err := fs.ReadDir(s.repo.FS(), name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return "absent"
 		}
-		if err != nil || s.changed(name) {
+		if err != nil {
 			return ""
 		}
 		// ReadDir sorts immediate entries by name.
 		var listing bytes.Buffer
 		for _, entry := range entries {
-			fmt.Fprintf(&listing, "%q %s\n", entry.Name(), entry.Type())
+			listing.WriteString(entry.Name())
+			listing.WriteByte('\n')
 		}
 		return gitBlobID(&listing, int64(listing.Len()))
 	case "glob":
@@ -192,38 +183,6 @@ func (s *snapshot) fingerprint(key string) string {
 	default:
 		return ""
 	}
-}
-
-// changed reports whether name was written after the tests started, so its
-// current contents may not be what a test read.
-func (s *snapshot) changed(name string) bool {
-	return !s.started.IsZero() && changedSince(filepath.Join(s.root, name), s.started)
-}
-
-// vanished reports whether a missing path could have existed when a test read
-// it, because its nearest remaining directory changed after the tests started.
-func (s *snapshot) vanished(name string) bool {
-	for name != "." {
-		name = path.Dir(name)
-		if _, err := s.repo.Stat(name); err == nil {
-			break
-		}
-	}
-	return s.changed(name)
-}
-
-// realPath resolves the symlinks in a repository path. It returns the path
-// itself when the target is outside the checkout.
-func (s *snapshot) realPath(name string) string {
-	real, err := filepath.EvalSymlinks(filepath.Join(s.root, name))
-	if err != nil {
-		return name
-	}
-	rel, err := filepath.Rel(s.root, real)
-	if err != nil || !filepath.IsLocal(rel) {
-		return name
-	}
-	return filepath.ToSlash(rel)
 }
 
 func textID(text string) string {
@@ -325,10 +284,6 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 	var listing bytes.Buffer
 	for _, path := range matches {
 		listing.WriteString(path)
-		// A module resolves its own imports from its real path.
-		if real := s.realPath(path); real != path {
-			listing.WriteString("\x00" + real)
-		}
 		listing.WriteByte('\n')
 	}
 	return gitBlobID(&listing, int64(listing.Len())), matches

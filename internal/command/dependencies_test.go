@@ -286,42 +286,6 @@ func TestMatrixJobsGetSeparatePlans(t *testing.T) {
 	}
 }
 
-// An API token can't tell Test Engine that a plan's job uploads dependencies.
-func TestResultHistoryRunsEverythingWhenUploadingWithAPIToken(t *testing.T) {
-	root := t.TempDir()
-	t.Chdir(root)
-	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
-	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
-	t.Setenv("BUILDKITE_SOURCE", "webhook")
-	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
-	t.Setenv("BUILDKITE_TAG", "")
-	require.NoError(t, os.WriteFile("files", []byte("a.js\n"), 0600))
-	for _, oidc := range []bool{true, false} {
-		var selections []json.RawMessage
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/dependency_map/keys") {
-				fmt.Fprint(w, `{"keys":["file:a.js"]}`)
-				return
-			}
-			var body map[string]json.RawMessage
-			if r.Method == "POST" && json.NewDecoder(r.Body).Decode(&body) == nil {
-				selections = append(selections, body["selection"])
-				fmt.Fprint(w, `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"a.js"}]}}}`)
-				return
-			}
-			http.Error(w, "{}", http.StatusNotFound)
-		}))
-		cfg := getConfig()
-		cfg.ServerBaseURL, cfg.SelectionStrategy, cfg.CollectGitMetadata = server.URL, "result_history", new(false)
-		cfg.TestRunner, cfg.JobID, cfg.OIDC, cfg.AccessTokenIsOIDC = "jest", "job", true, oidc
-		setPlanWriter(t, io.Discard)
-		require.NoError(t, Plan(t.Context(), cfg, "files", PlanOutputJSON, ""))
-		server.Close()
-		require.Len(t, selections, 1)
-		assert.Equal(t, oidc, selections[0] != nil, "OIDC access token: %v", oidc)
-	}
-}
-
 func TestRunJestDependencyUpload(t *testing.T) {
 	agent := filepath.Join(t.TempDir(), "buildkite-agent")
 	require.NoError(t, os.WriteFile(agent, []byte(`#!/bin/sh
@@ -340,9 +304,7 @@ echo mocktoken
 	t.Setenv("BUILDKITE_TAG", "")
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	require.NoError(t, os.WriteFile("tests.txt", []byte("a.js\nb.js\n"), 0600))
-	for _, file := range []string{"a.js", "first", "second"} {
-		require.NoError(t, os.WriteFile(file, nil, 0600))
-	}
+	require.NoError(t, os.WriteFile("a.js", nil, 0600))
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')
 const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR

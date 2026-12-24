@@ -6,9 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +28,7 @@ func TestFingerprintDependencies(t *testing.T) {
 	require.Equal(t, map[string]string{
 		glob:              "f82f940d8e6872e929db9906a14a033d9a08ce9b",
 		recursive:         "f82f940d8e6872e929db9906a14a033d9a08ce9b",
-		"dir:src":         "f9447c8a22b053969f6eaf4ab87f890b755d59fc",
+		"dir:src":         "012d10b3ce8830fb45c752b95e44170dcda390cb",
 		"file:src/a/b.js": emptyBlob,
 		"file:src/new.js": "absent",
 		"dir:missing":     "absent",
@@ -113,13 +111,7 @@ func TestFingerprintGlobsWithUnreadableEntries(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			require.NoError(t, os.Symlink(target, name))
 			t.Cleanup(func() { require.NoError(t, os.Remove(name)) })
-			got := FingerprintDependencies(root, "", keys)
-			if strings.HasPrefix(target, root) {
-				// The listing says where a link inside the checkout leads.
-				assert.NotEqual(t, want[named], got[named])
-				got[named] = want[named]
-			}
-			assert.Equal(t, want, got)
+			assert.Equal(t, want, FingerprintDependencies(root, "", keys))
 			assert.Empty(t, FingerprintDependencies(root, "", []string{
 				"file:" + name, "glob:" + name + "{,.*,/package.json,/index,/index.*}",
 			}))
@@ -162,89 +154,11 @@ func TestFingerprintUnavailableInputs(t *testing.T) {
 		"dir:labels", "file:.", "glob:[abc", "glob:**/no-match", "runtime:node", "runtime:unknown", "env:PATH",
 	})
 	assert.Equal(t, map[string]string{
-		"file:alias":       "4f48938d927e011fd1665b48d4dcaee07e07e10c",
+		"file:alias":       "f04aaf82a00323718412dc713f231e108921aaeb",
 		"file:broken":      "absent",
 		"glob:**/no-match": emptyBlob,
 		"file:.":           "directory",
 	}, got)
-}
-
-func TestFingerprintLinksAndFileTypes(t *testing.T) {
-	for _, tc := range []struct {
-		name, key string
-		change    func() error
-	}{
-		{"link to another file with the same contents", "file:current.js", func() error { return relink("b.js", "current.js") }},
-		{"module resolved through another link", "glob:current{,.*}", func() error { return relink("b.js", "current.js") }},
-		{"file below a retargeted directory link", "file:dir/f", func() error { return relink("d2", "dir") }},
-		{"executable bit", "file:a.js", func() error { return os.Chmod("a.js", 0o755) }},
-		{"listed directory replaced by a file", "dir:d1", func() error {
-			if err := os.Remove("d1/sub"); err != nil {
-				return err
-			}
-			return os.WriteFile("d1/sub", nil, 0o600)
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			t.Chdir(root)
-			require.NoError(t, os.MkdirAll("d1/sub", 0o755))
-			require.NoError(t, os.Mkdir("d2", 0o755))
-			for _, file := range []string{"a.js", "b.js", "d1/f", "d2/f"} {
-				require.NoError(t, os.WriteFile(file, []byte("same"), 0o600))
-			}
-			require.NoError(t, os.Symlink("a.js", "current.js"))
-			require.NoError(t, os.Symlink("d1", "dir"))
-			before := FingerprintDependencies(root, "", []string{tc.key})
-			require.Len(t, before, 1)
-			require.NoError(t, tc.change())
-			after := FingerprintDependencies(root, "", []string{tc.key})
-			require.Len(t, after, 1)
-			assert.NotEqual(t, before, after)
-		})
-	}
-}
-
-func relink(target, name string) error {
-	if err := os.Remove(name); err != nil {
-		return err
-	}
-	return os.Symlink(target, name)
-}
-
-func TestFingerprintInputsChangedDuringTheRun(t *testing.T) {
-	root := t.TempDir()
-	t.Chdir(root)
-	r := RunResult{Dependencies: make(map[string]*DependencyReceipt)}
-	for name, input := range map[string]string{
-		"steady": "a/steady", "missing": "a/never", "rewritten": "b/rewritten", "created": "b/created", "removed": "b/removed",
-	} {
-		r.Dependencies[name] = &DependencyReceipt{Selector: name, full: true, Files: []string{filepath.Join(root, input)}}
-	}
-	r.Dependencies["listed"] = &DependencyReceipt{Selector: "listed", full: true, Dirs: []string{filepath.Join(root, "b")}}
-	for _, dir := range []string{"a", "b"} {
-		require.NoError(t, os.Mkdir(dir, 0o755))
-	}
-	for _, file := range []string{"a/steady", "b/rewritten", "b/removed"} {
-		require.NoError(t, os.WriteFile(file, nil, 0o600))
-	}
-
-	time.Sleep(20 * time.Millisecond) // File systems can use a coarse clock.
-	r.jestStarted = time.Now()
-	time.Sleep(20 * time.Millisecond)
-	modified := time.Now().Add(-time.Hour)
-	require.NoError(t, os.WriteFile("b/rewritten", []byte("new"), 0o600))
-	require.NoError(t, os.Chtimes("b/rewritten", modified, modified))
-	require.NoError(t, os.WriteFile("b/created", nil, 0o600))
-	require.NoError(t, os.Remove("b/removed"))
-
-	for name, receipt := range r.FingerprintJestDependencies(root, "") {
-		var want []string
-		if name != "steady" && name != "missing" {
-			want = []string{"unreadable_dependency"}
-		}
-		assert.Equal(t, want, receipt.IncompleteReasons(), name)
-	}
 }
 
 func TestFingerprintRunInputs(t *testing.T) {

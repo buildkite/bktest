@@ -817,8 +817,7 @@ or `bktest plan`:
 bktest run --selection-strategy result_history
 ```
 
-If `bktest` can't get usable dependency fingerprints, or if the job uploads
-dependencies but its API access token isn't from OIDC, it requests the full suite.
+If `bktest` can't get usable dependency fingerprints, it requests the full suite.
 If Test Engine selects zero tests, `bktest` runs nothing. It doesn't report
 previous passes as new results.
 

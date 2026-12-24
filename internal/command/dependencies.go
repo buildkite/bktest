@@ -50,15 +50,8 @@ func testCommands(cfg *config.Config) string {
 	return cfg.TestCommand + "\x00" + cfg.RetryCommand
 }
 
-// dependencyPlanInputs returns a function that gathers the inputs once.
 func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) func() *api.DependencyMapParams {
 	inputs := sync.OnceValue(func() *api.DependencyMapParams {
-		// With an API token, Test Engine can't tell that this job uploads dependencies,
-		// and a partial run would upload them for only the tests it selected.
-		if uploadsJestDependencies(cfg) && !cfg.AccessTokenIsOIDC {
-			printWarning(os.Stderr, "This job uploads Jest dependencies. Requesting the full suite.")
-			return nil
-		}
 		fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix, testCommands(cfg))
 		if err != nil || len(fingerprints) == 0 {
 			printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
@@ -66,8 +59,8 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 		}
 		return &api.DependencyMapParams{Fingerprints: fingerprints}
 	})
-	// Matrix jobs share a step, and so a default plan identifier, even when their
-	// inputs differ. Parallel jobs must keep sharing one plan.
+	// Matrix jobs share a default plan identifier even when their inputs differ.
+	// Parallel jobs must keep sharing one plan.
 	if cfg.SelectionStrategy == resultHistoryStrategy && cfg.Parallelism <= 1 && cfg.MaxParallelism == 0 &&
 		cfg.Identifier == cfg.BuildID+"/"+cfg.StepID && inputs() != nil {
 		values, _ := json.Marshal(inputs())
@@ -76,20 +69,16 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return inputs
 }
 
-const uploadDependenciesFlag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
-
-func uploadsJestDependencies(cfg *config.Config) bool {
-	source := os.Getenv("BUILDKITE_SOURCE")
-	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	return cfg.TestRunner == "jest" && os.Getenv(uploadDependenciesFlag) == "1" && cfg.OIDC && cfg.JobID != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
-}
-
 func configureJestUpload(cfg *config.Config) {
-	if cfg.TestRunner != "jest" || os.Getenv(uploadDependenciesFlag) != "1" {
+	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
+	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
 		return
 	}
-	if uploadsJestDependencies(cfg) {
+	source := os.Getenv("BUILDKITE_SOURCE")
+	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
+	upload := cfg.OIDC && cfg.JobID != "" &&
+		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
+	if upload {
 		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
 			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
 		}
@@ -99,7 +88,7 @@ func configureJestUpload(cfg *config.Config) {
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
-	cfg.TestProcessEnv[uploadDependenciesFlag] = "0"
+	cfg.TestProcessEnv[flag] = "0"
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {

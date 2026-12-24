@@ -133,7 +133,6 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 
 // FingerprintJestDependencies snapshots the merged receipts after the last
 // attempt. Keep the original records intact, including failures and retries.
-// command is the configured test and retry commands.
 func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedReceipt {
 	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
 	if len(r.Dependencies) == 0 {
@@ -141,7 +140,6 @@ func (r *RunResult) FingerprintJestDependencies(root, command string) map[string
 	}
 	s := newSnapshot(root, command)
 	defer s.close()
-	s.started = r.jestStarted
 	root, _ = filepath.Abs(root)
 	globals, complete := s.jestGlobals(root)
 	prefix := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
@@ -156,12 +154,7 @@ func (r *RunResult) FingerprintJestDependencies(root, command string) map[string
 					unreadable = true
 					continue
 				}
-				name = filepath.ToSlash(name)
-				// Records name a snapshot file even for tests without snapshots.
-				if s.lookup(kind+name) == "absent" && !strings.HasSuffix(name, ".snap") && s.vanished(name) {
-					unreadable = true
-				}
-				keys = append(keys, kind+name)
+				keys = append(keys, kind+filepath.ToSlash(name))
 			}
 		}
 		for _, pattern := range d.Globs {
@@ -221,7 +214,7 @@ func jestRecordDir(cmd *exec.Cmd) string {
 
 // Inline Jest configs can contain credentials and have no file to recheck.
 func jestConfigFile(args []string) (string, bool) {
-	// Include the package.json scripts that the command runs.
+	// yarn and npm run package.json scripts, which can name the config.
 	var manifest struct{ Scripts map[string]string }
 	if data, err := os.ReadFile("package.json"); err == nil {
 		_ = json.Unmarshal(data, &manifest)

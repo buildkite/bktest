@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"time"
 
 	"github.com/buildkite/bktest/v3/internal/debug"
 	"github.com/buildkite/bktest/v3/internal/plan"
@@ -146,9 +145,6 @@ func (p *PluginRunner) Run(result *RunResult, tests []plan.TestCase, retry bool)
 	cmd := commandWithEnvironment(p, prepared.Argv[0], prepared.Argv[1:])
 	if recordsJestDependencies(p, cmd) {
 		dir := jestRecordDir(cmd)
-		if result.jestStarted.IsZero() {
-			result.jestStarted = time.Now()
-		}
 		defer result.collectJestDependencies(dir, tests, retry, p.info.Config.ResultPath, cmd.Args[1:])
 	}
 	cmdErr := runPreparedCommand(cmd, prepared.StdoutPath)
