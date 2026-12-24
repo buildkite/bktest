@@ -24,9 +24,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/version"
 )
 
-// FetchDependencyFingerprints is experimental. Only explicit callers fetch keys;
-// recording dependencies does not opt a build into reading them.
-func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, locationPrefix, command string) (map[string]string, error) {
+func fetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, locationPrefix, command string) (map[string]string, error) {
 	// Don't spend the full plan retry budget on an optional lookup.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -44,23 +42,20 @@ func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteS
 	return runner.FingerprintDependencies(root, command, keys), nil
 }
 
-const resultHistoryStrategy = "result_history"
-
 func testCommands(cfg *config.Config) string {
 	return cfg.TestCommand + "\x00" + cfg.RetryCommand
 }
 
 func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) func() *api.DependencyMapParams {
 	inputs := sync.OnceValue(func() *api.DependencyMapParams {
-		fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix, testCommands(cfg))
+		fingerprints, err := fetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix, testCommands(cfg))
 		if err != nil || len(fingerprints) == 0 {
 			printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
 			return nil
 		}
 		return &api.DependencyMapParams{Fingerprints: fingerprints}
 	})
-	// Matrix jobs share a default plan identifier even when their inputs differ.
-	// Parallel jobs must keep sharing one plan.
+	// Matrix jobs share the default identifier despite different inputs; parallel jobs must share one plan.
 	if cfg.SelectionStrategy == resultHistoryStrategy && cfg.Parallelism <= 1 && cfg.MaxParallelism == 0 &&
 		cfg.Identifier == cfg.BuildID+"/"+cfg.StepID && inputs() != nil {
 		values, _ := json.Marshal(inputs())
@@ -69,19 +64,15 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return inputs
 }
 
-func configureJestUpload(cfg *config.Config) {
+func limitJestRecordingToUploads(cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
 		return
 	}
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	upload := cfg.OIDC && cfg.JobID != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
-	if upload {
-		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
-			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
-		}
+	if cfg.OIDC && cfg.JobID != "" && (source == "webhook" || source == "schedule") &&
+		os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false") {
 		return
 	}
 	fmt.Fprintln(os.Stderr, "bktest: not uploading Jest dependencies: only push and scheduled builds with OIDC upload, not pull requests or tags")
@@ -92,31 +83,30 @@ func configureJestUpload(cfg *config.Config) {
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {
-	for _, receipt := range result.Dependencies {
-		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
+	for _, record := range result.Dependencies {
+		if record.Result == runner.TestStatusPassed || record.Result == runner.TestStatusFailed {
 			return true
 		}
 	}
 	return false
 }
 
-func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
+func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, locationPrefix string) error {
 	if !hasDependencyResult(result) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-
 	root, err := checkoutRoot()
 	if err != nil {
 		return err
 	}
-	receipts := result.FingerprintJestDependencies(root, testCommands(cfg))
+	records := result.FingerprintJestDependencies(root, testCommands(cfg))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	warnLongSelectors(receipts)
-	bodies, uploaded, err := dependencyUploads(receipts, prefix, maxUploadSize)
+	warnLongSelectors(records)
+	bodies, uploaded, err := dependencyUploads(records, locationPrefix, maxUploadSize)
 	if err != nil || len(bodies) == 0 {
 		return err
 	}
@@ -144,10 +134,10 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	return nil
 }
 
-func warnLongSelectors(receipts map[string]runner.FingerprintedReceipt) {
+func warnLongSelectors(records map[string]runner.FingerprintedRecord) {
 	const limit = 512
 	var long []string
-	for _, selector := range slices.Sorted(maps.Keys(receipts)) {
+	for _, selector := range slices.Sorted(maps.Keys(records)) {
 		if len(selector) > limit {
 			long = append(long, selector)
 		}
@@ -219,25 +209,25 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return w.Writer.Write(p)
 }
 
-// dependencyUploads halves the receipts until each upload fits the limit.
-func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix string, limit uploadSize) ([][]byte, int, error) {
-	selectors := slices.Sorted(maps.Keys(receipts))
+// dependencyUploads halves the records until each upload fits the limit.
+func dependencyUploads(records map[string]runner.FingerprintedRecord, locationPrefix string, limit uploadSize) ([][]byte, int, error) {
+	selectors := slices.Sorted(maps.Keys(records))
 	var recorderVersion string
 	for _, selector := range selectors {
-		if recorderVersion = receipts[selector].RecorderVersion; recorderVersion != "" {
+		if recorderVersion = records[selector].RecorderVersion; recorderVersion != "" {
 			break
 		}
 	}
 	metadata := map[string]string{
 		"_type": "metadata", "schema_version": "buildkite.tests.dependencies.upload.v1",
 		"producer": "bktest", "producer_version": version.Version, "test_runner": "jest",
-		"recorder_version": recorderVersion, "location_prefix": prefix,
+		"recorder_version": recorderVersion, "location_prefix": locationPrefix,
 	}
 	var bodies [][]byte
 	var tooLarge []string
 	var add func([]string) error
 	add = func(selectors []string) error {
-		body, err := dependencyMap(receipts, selectors, metadata, limit)
+		body, err := dependencyMap(records, selectors, metadata, limit)
 		if errors.Is(err, errUploadTooLarge) {
 			if len(selectors) == 1 {
 				tooLarge = append(tooLarge, selectors[0])
@@ -264,10 +254,10 @@ func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix s
 	return bodies, len(selectors) - len(tooLarge), nil
 }
 
-func dependencyMap(receipts map[string]runner.FingerprintedReceipt, selectors []string, metadata map[string]string, limit uploadSize) ([]byte, error) {
+func dependencyMap(records map[string]runner.FingerprintedRecord, selectors []string, metadata map[string]string, limit uploadSize) ([]byte, error) {
 	fingerprints := make(map[string]string)
 	for _, selector := range selectors {
-		maps.Copy(fingerprints, receipts[selector].Fingerprints)
+		maps.Copy(fingerprints, records[selector].Fingerprints)
 	}
 
 	var buf bytes.Buffer
@@ -280,7 +270,7 @@ func dependencyMap(receipts map[string]runner.FingerprintedReceipt, selectors []
 		return nil, err
 	}
 	for _, selector := range selectors {
-		r := receipts[selector]
+		r := records[selector]
 		keys := slices.AppendSeq([]string{}, maps.Keys(r.Fingerprints))
 		slices.Sort(keys)
 		record := map[string]any{

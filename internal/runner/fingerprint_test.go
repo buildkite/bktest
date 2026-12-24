@@ -193,7 +193,7 @@ func TestFingerprintJestPaths(t *testing.T) {
 	file := filepath.Join(root, "[slug].js")
 	require.NoError(t, os.WriteFile(file, nil, 0644))
 	pattern := filepath.ToSlash(parent) + `/\[repo\]/\[slug\]{,.*}`
-	r := RunResult{Dependencies: map[string]*DependencyReceipt{
+	r := RunResult{Dependencies: map[string]*DependencyRecord{
 		file:      {Selector: "[slug].js", full: true, Files: []string{file}, Globs: []string{pattern}, Dirs: []string{root}},
 		"outside": {Selector: "outside", full: true, Files: []string{root + "-other/test.js"}},
 	}}
@@ -223,12 +223,12 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	for _, file := range []string{manifest, filepath.Join(root, "yarn.lock"), "jest.config.ts", ".babelrc"} {
 		require.NoError(t, os.WriteFile(file, nil, 0600))
 	}
-	r := RunResult{Dependencies: map[string]*DependencyReceipt{
+	r := RunResult{Dependencies: map[string]*DependencyRecord{
 		"a": {Selector: "a", full: true, Files: []string{manifest}},
 		"b": {Selector: "b", full: true},
 	}}
-	receipts := r.FingerprintJestDependencies(root, "")
-	a, b := receipts["a"], receipts["b"]
+	records := r.FingerprintJestDependencies(root, "")
+	a, b := records["a"], records["b"]
 	require.Empty(t, a.IncompleteReasons())
 	require.Empty(t, b.IncompleteReasons())
 	require.Equal(t, a.Fingerprints, b.Fingerprints)
@@ -314,9 +314,9 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	assert.Equal(t, emptyBlob, r.FingerprintJestDependencies(root, "")["b"].Fingerprints["file:babel.config.cjs"])
 
 	require.NoError(t, os.Symlink("../outside", filepath.Join(root, "yarn.lock")))
-	for _, receipt := range r.FingerprintJestDependencies(root, "") {
-		assert.NotContains(t, receipt.Fingerprints, "file:yarn.lock")
-		assert.Equal(t, []string{"unreadable_dependency"}, receipt.IncompleteReasons())
+	for _, record := range r.FingerprintJestDependencies(root, "") {
+		assert.NotContains(t, record.Fingerprints, "file:yarn.lock")
+		assert.Equal(t, []string{"unreadable_dependency"}, record.IncompleteReasons())
 	}
 }
 
@@ -334,15 +334,15 @@ func TestFingerprintJestExtraGlobals(t *testing.T) {
 	require.NoError(t, os.WriteFile("configs/nested/relay.json", nil, 0600))
 	require.NoError(t, os.MkdirAll("node_modules/fixture", 0755))
 	require.NoError(t, os.WriteFile("node_modules/fixture/input.txt", nil, 0600))
-	r := RunResult{Dependencies: map[string]*DependencyReceipt{
+	r := RunResult{Dependencies: map[string]*DependencyRecord{
 		"a": {Selector: "a", full: true},
 		"b": {Selector: "b", full: true},
 	}}
-	receipts := r.FingerprintJestDependencies(root, "")
-	a := receipts["a"]
+	records := r.FingerprintJestDependencies(root, "")
+	a := records["a"]
 	before := a.Fingerprints
 	require.Empty(t, a.IncompleteReasons())
-	require.Equal(t, before, receipts["b"].Fingerprints)
+	require.Equal(t, before, records["b"].Fingerprints)
 	assert.Equal(t, "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f", before["file:.env.test"])
 	assert.Equal(t, emptyBlob, before["file:node_modules/fixture/input.txt"])
 	assert.NotContains(t, before, "file:configs/nested/relay.json")
