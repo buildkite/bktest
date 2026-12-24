@@ -34,7 +34,7 @@ func TestFetchDependencyFingerprints(t *testing.T) {
 	t.Chdir(web)
 	require.NoError(t, os.WriteFile("a.js", []byte("original"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "yarn.lock"), nil, 0600))
-	result := runner.RunResult{Dependencies: map[string]*runner.DependencyReceipt{
+	result := runner.RunResult{Dependencies: map[string]*runner.DependencyRecord{
 		"a.js": {
 			Selector: "a.js", Files: []string{filepath.Join(web, "a.js")},
 			Dirs: []string{web}, Globs: []string{filepath.ToSlash(web) + "/*.js"},
@@ -480,7 +480,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 }
 
 func TestDependencyUploadsFitServerLimits(t *testing.T) {
-	receipts := make(map[string]runner.FingerprintedReceipt)
+	records := make(map[string]runner.FingerprintedRecord)
 	want := make(map[string][]string)
 	for i := range 23 {
 		selector := fmt.Sprintf("test%02d.js", i)
@@ -488,19 +488,19 @@ func TestDependencyUploadsFitServerLimits(t *testing.T) {
 		for j := range i + 1 {
 			fingerprints[fmt.Sprintf("glob:%s/{a,b}%d", selector, j)] = fmt.Sprintf("hash %d", j)
 		}
-		receipts[selector] = runner.FingerprintedReceipt{Fingerprints: fingerprints}
+		records[selector] = runner.FingerprintedRecord{Fingerprints: fingerprints}
 		want[selector] = slices.Sorted(maps.Keys(fingerprints))
 	}
-	last := receipts["test22.js"]
+	last := records["test22.js"]
 	last.RecorderVersion = "7"
-	receipts["test22.js"] = last
+	records["test22.js"] = last
 
 	for name, limit := range map[string]uploadSize{
 		"delimiters": {bytes: 1 << 20, delimiters: 300},
 		"bytes":      {bytes: 4000, delimiters: 1 << 20},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bodies, _, err := dependencyUploads(receipts, "app/", limit)
+			bodies, _, err := dependencyUploads(records, "app/", limit)
 			require.NoError(t, err)
 			require.Greater(t, len(bodies), 1)
 			got := make(map[string][]string)
@@ -529,7 +529,7 @@ func TestDependencyUploadsFitServerLimits(t *testing.T) {
 					require.NotContains(t, got, record.Selector)
 					got[record.Selector] = record.Keys
 					for _, key := range record.Keys {
-						assert.Equal(t, receipts[record.Selector].Fingerprints[key], shared.Fingerprints[key])
+						assert.Equal(t, records[record.Selector].Fingerprints[key], shared.Fingerprints[key])
 					}
 				}
 			}
@@ -537,7 +537,7 @@ func TestDependencyUploadsFitServerLimits(t *testing.T) {
 		})
 	}
 
-	bodies, count, err := dependencyUploads(receipts, "app/", uploadSize{bytes: 1000, delimiters: 1000})
+	bodies, count, err := dependencyUploads(records, "app/", uploadSize{bytes: 1000, delimiters: 1000})
 	require.NoError(t, err)
 	uploaded := 0
 	for _, body := range bodies {
@@ -561,13 +561,13 @@ func TestUploadDependenciesSendsEveryPart(t *testing.T) {
 	require.NoError(t, os.Mkdir(".git", 0o755))
 	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
 
-	receipts := map[string]*runner.DependencyReceipt{}
+	records := map[string]*runner.DependencyRecord{}
 	result := runner.NewRunResult(nil)
 	for i := range 6 {
 		selector := fmt.Sprintf("test%d.js", i)
-		receipts[selector] = &runner.DependencyReceipt{Selector: selector, Result: runner.TestStatusPassed}
+		records[selector] = &runner.DependencyRecord{Selector: selector, Result: runner.TestStatusPassed}
 	}
-	result.Dependencies = receipts
+	result.Dependencies = records
 
 	original := maxUploadSize
 	maxUploadSize = uploadSize{bytes: 2000, delimiters: 1 << 20}

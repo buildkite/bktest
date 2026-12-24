@@ -107,7 +107,7 @@ require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRun
 	}
 }
 
-func TestJestDependencyReceipts(t *testing.T) {
+func TestJestDependencyRecords(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")

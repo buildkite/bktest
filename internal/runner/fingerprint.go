@@ -46,7 +46,7 @@ func (s *snapshot) values(keys []string) map[string]string {
 	return values
 }
 
-// Cache each key, including failed lookups, across receipts in one build.
+// Cache each key, including failed lookups, across records in one build.
 type snapshot struct {
 	root      string
 	repo      *os.Root

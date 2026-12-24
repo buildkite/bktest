@@ -71,12 +71,8 @@ func limitJestRecordingToUploads(cfg *config.Config) {
 	}
 	source := os.Getenv("BUILDKITE_SOURCE")
 	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	upload := cfg.OIDC && cfg.JobID != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
-	if upload {
-		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
-			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
-		}
+	if cfg.OIDC && cfg.JobID != "" && (source == "webhook" || source == "schedule") &&
+		os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false") {
 		return
 	}
 	fmt.Fprintln(os.Stderr, "bktest: not uploading Jest dependencies: only push and scheduled builds with OIDC upload, not pull requests or tags")
@@ -87,8 +83,8 @@ func limitJestRecordingToUploads(cfg *config.Config) {
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {
-	for _, receipt := range result.Dependencies {
-		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
+	for _, record := range result.Dependencies {
+		if record.Result == runner.TestStatusPassed || record.Result == runner.TestStatusFailed {
 			return true
 		}
 	}
@@ -105,12 +101,12 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err != nil {
 		return err
 	}
-	receipts := result.FingerprintJestDependencies(root, testCommands(cfg))
+	records := result.FingerprintJestDependencies(root, testCommands(cfg))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	warnLongSelectors(receipts)
-	bodies, uploaded, err := dependencyUploads(receipts, locationPrefix, maxUploadSize)
+	warnLongSelectors(records)
+	bodies, uploaded, err := dependencyUploads(records, locationPrefix, maxUploadSize)
 	if err != nil || len(bodies) == 0 {
 		return err
 	}
@@ -138,10 +134,10 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	return nil
 }
 
-func warnLongSelectors(receipts map[string]runner.FingerprintedReceipt) {
+func warnLongSelectors(records map[string]runner.FingerprintedRecord) {
 	const limit = 512
 	var long []string
-	for _, selector := range slices.Sorted(maps.Keys(receipts)) {
+	for _, selector := range slices.Sorted(maps.Keys(records)) {
 		if len(selector) > limit {
 			long = append(long, selector)
 		}
@@ -213,12 +209,12 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return w.Writer.Write(p)
 }
 
-// dependencyUploads halves the receipts until each upload fits the limit.
-func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, locationPrefix string, limit uploadSize) ([][]byte, int, error) {
-	selectors := slices.Sorted(maps.Keys(receipts))
+// dependencyUploads halves the records until each upload fits the limit.
+func dependencyUploads(records map[string]runner.FingerprintedRecord, locationPrefix string, limit uploadSize) ([][]byte, int, error) {
+	selectors := slices.Sorted(maps.Keys(records))
 	var recorderVersion string
 	for _, selector := range selectors {
-		if recorderVersion = receipts[selector].RecorderVersion; recorderVersion != "" {
+		if recorderVersion = records[selector].RecorderVersion; recorderVersion != "" {
 			break
 		}
 	}
@@ -231,7 +227,7 @@ func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, location
 	var tooLarge []string
 	var add func([]string) error
 	add = func(selectors []string) error {
-		body, err := dependencyMap(receipts, selectors, metadata, limit)
+		body, err := dependencyMap(records, selectors, metadata, limit)
 		if errors.Is(err, errUploadTooLarge) {
 			if len(selectors) == 1 {
 				tooLarge = append(tooLarge, selectors[0])
@@ -258,10 +254,10 @@ func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, location
 	return bodies, len(selectors) - len(tooLarge), nil
 }
 
-func dependencyMap(receipts map[string]runner.FingerprintedReceipt, selectors []string, metadata map[string]string, limit uploadSize) ([]byte, error) {
+func dependencyMap(records map[string]runner.FingerprintedRecord, selectors []string, metadata map[string]string, limit uploadSize) ([]byte, error) {
 	fingerprints := make(map[string]string)
 	for _, selector := range selectors {
-		maps.Copy(fingerprints, receipts[selector].Fingerprints)
+		maps.Copy(fingerprints, records[selector].Fingerprints)
 	}
 
 	var buf bytes.Buffer
@@ -274,7 +270,7 @@ func dependencyMap(receipts map[string]runner.FingerprintedReceipt, selectors []
 		return nil, err
 	}
 	for _, selector := range selectors {
-		r := receipts[selector]
+		r := records[selector]
 		keys := slices.AppendSeq([]string{}, maps.Keys(r.Fingerprints))
 		slices.Sort(keys)
 		record := map[string]any{

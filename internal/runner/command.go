@@ -35,11 +35,6 @@ func commandWithEnvironment(runner TestRunner, commandName string, commandArgs [
 		}
 	}
 	cmd.Env = environmentWithOverrides(os.Environ(), overrides)
-
-	if recordsJestDependencies(runner, cmd) {
-		addJestRecorderRuntime(cmd)
-	}
-
 	return cmd
 }
 

@@ -17,7 +17,7 @@ import (
 	"github.com/kballard/go-shellquote"
 )
 
-type DependencyReceipt struct {
+type DependencyRecord struct {
 	Selector           string
 	Result             TestStatus
 	FailedOnAnyAttempt bool
@@ -34,8 +34,8 @@ type RecorderVersions struct {
 	RecorderVersion   string `json:"recorder_version"`
 }
 
-type FingerprintedReceipt struct {
-	DependencyReceipt
+type FingerprintedRecord struct {
+	DependencyRecord
 	Fingerprints map[string]string
 }
 
@@ -71,7 +71,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 		}
 		keys = append(keys, defaults...)
 	}
-	keys = uniqueInputs(append(keys, extra...))
+	keys = sortedUnique(append(keys, extra...))
 	values := s.values(keys)
 	unreadableExtra := false
 	for _, key := range extra {
@@ -129,8 +129,8 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 }
 
 // FingerprintJestDependencies runs after the last attempt and leaves r.Dependencies unchanged.
-func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedReceipt {
-	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
+func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedRecord {
+	records := make(map[string]FingerprintedRecord, len(r.Dependencies))
 	s := newSnapshot(root, command)
 	defer s.close()
 	root, _ = filepath.Abs(root)
@@ -161,25 +161,25 @@ func (r *RunResult) FingerprintJestDependencies(root, command string) map[string
 		values := s.values(keys)
 		unreadable = unreadable || len(values) != len(keys)
 		maps.Copy(values, globals)
-		out := FingerprintedReceipt{*d, values}
+		out := FingerprintedRecord{*d, values}
 		if unreadable {
-			out.reasons = uniqueInputs(slices.Concat(d.IncompleteReasons(), []string{"unreadable_dependency"}))
+			out.reasons = sortedUnique(slices.Concat(d.IncompleteReasons(), []string{"unreadable_dependency"}))
 		}
-		receipts[d.Selector] = out
+		records[d.Selector] = out
 	}
-	return receipts
+	return records
 }
 
 // IncompleteReasons is empty only when at least one execution covered the
 // whole file and none of the attempts lost coverage. Result is independent.
-func (d *DependencyReceipt) IncompleteReasons() []string {
+func (d *DependencyRecord) IncompleteReasons() []string {
 	if !d.full && len(d.reasons) == 0 {
 		return []string{"no_record"}
 	}
 	return d.reasons
 }
 
-type jestRecord struct {
+type jestRecordFile struct {
 	Version    int
 	TestRunner string `json:"test_runner"`
 	RecorderVersions
@@ -232,7 +232,7 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 	// An unreadable report leaves expected executions missing and incomplete.
 	report, _ := jest.ReadReport(reportPath)
 	if !retry {
-		r.Dependencies = make(map[string]*DependencyReceipt)
+		r.Dependencies = make(map[string]*DependencyRecord)
 	}
 	reported := make(map[string]int)
 	for _, selector := range runnerplugin.Paths(cases) {
@@ -241,7 +241,7 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 			continue
 		}
 		if !retry {
-			r.Dependencies[path] = &DependencyReceipt{Selector: selector}
+			r.Dependencies[path] = &DependencyRecord{Selector: selector}
 		}
 		reported[path] = 0
 	}
@@ -256,7 +256,7 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 
 	// Jest retries by name and can visit other files in the original plan.
 	runtimeErrors := 0
-	var failedFiles []*DependencyReceipt
+	var failedFiles []*DependencyRecord
 	for _, file := range report.TestResults {
 		path := filepath.Clean(file.FileName)
 		reported[path]++
@@ -306,10 +306,10 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 		if invalid || (expected && count == 0) || count != recorded[path] || report.NumRuntimeErrorTestSuites > runtimeErrors {
 			d.reasons = append(d.reasons, "no_record")
 		}
-		d.Files = uniqueInputs(d.Files)
-		d.Globs = uniqueInputs(d.Globs)
-		d.Dirs = uniqueInputs(d.Dirs)
-		d.reasons = uniqueInputs(d.reasons)
+		d.Files = sortedUnique(d.Files)
+		d.Globs = sortedUnique(d.Globs)
+		d.Dirs = sortedUnique(d.Dirs)
+		d.reasons = sortedUnique(d.reasons)
 	}
 }
 
@@ -322,7 +322,7 @@ func (r *RunResult) readJestRecords(dir string) (counts map[string]int, invalid 
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		var record jestRecord
+		var record jestRecordFile
 		if err != nil || json.Unmarshal(data, &record) != nil || record.Version != 1 || !filepath.IsAbs(record.TestFile) {
 			// We can't safely attribute a corrupt or unknown format to one file.
 			invalid = true
@@ -376,12 +376,12 @@ func (r *RunResult) setDependencyResults() map[jestAssertion]bool {
 	return knownFailures
 }
 
-func uniqueInputs(inputs []string) []string {
+func sortedUnique(inputs []string) []string {
 	slices.Sort(inputs)
 	return slices.Compact(inputs)
 }
 
-func (d *DependencyReceipt) merge(record jestRecord) {
+func (d *DependencyRecord) merge(record jestRecordFile) {
 	var reason string
 	if json.Unmarshal(record.IncompleteReason, &reason) != nil || (reason == "" && string(record.IncompleteReason) != "null") {
 		d.reasons = append(d.reasons, "no_record")
