@@ -67,6 +67,7 @@ func configureJestRecording(cfg *config.Config) {
 		}
 		return
 	}
+	fmt.Fprintln(os.Stderr, "bktest: not uploading Jest dependencies: only push and scheduled builds with OIDC upload, not pull requests or tags")
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
@@ -91,7 +92,8 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err != nil {
 		return err
 	}
-	body, err := dependencyMap(result.FingerprintJestDependencies(root), prefix)
+	receipts := result.FingerprintJestDependencies(root)
+	body, err := dependencyMap(receipts, prefix)
 	if err != nil {
 		return err
 	}
@@ -105,7 +107,11 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if token == "" {
 		return errors.New("a Buildkite job OIDC token is required for dependency uploads")
 	}
-	return client.UploadDependencies(ctx, token, body)
+	if err := client.UploadDependencies(ctx, token, body); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "bktest: uploaded Jest dependencies for %d test files\n", len(receipts))
+	return nil
 }
 
 // The exit status ignores upload failures, so the annotation is what makes them visible.

@@ -378,6 +378,16 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			}
 			output, err := os.ReadFile(log)
 			require.NoError(t, err)
+			if tc.response == http.StatusAccepted {
+				assert.Contains(t, string(output), "bktest: uploaded Jest dependencies for 2 test files\n")
+			} else {
+				assert.NotContains(t, string(output), "uploaded Jest dependencies")
+			}
+			if skipped := strings.Contains(string(output), "bktest: not uploading Jest dependencies"); tc.response != 0 || tc.env == "JEST_REPORT_MODE" || tc.env == "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES" {
+				assert.False(t, skipped)
+			} else {
+				assert.True(t, skipped)
+			}
 			if tc.response >= 400 {
 				want := fmt.Sprintf("dependency upload returned %d %s: Upload refused (test_code)", tc.response, http.StatusText(tc.response))
 				assert.Contains(t, string(output), "Warning: could not upload test dependencies: "+want+"\n")
