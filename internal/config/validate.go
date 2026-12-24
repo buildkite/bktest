@@ -105,7 +105,7 @@ func (c *Config) validateAPI(claims string) {
 			c.errs.appendFieldError("BUILDKITE_TEST_ENGINE_API_ACCESS_TOKEN", "%v", err)
 		} else {
 			c.AccessToken = token
-			c.accessTokenIsOIDC = true
+			c.AccessTokenIsOIDC = true
 		}
 	}
 	if c.AccessToken == "" {
@@ -286,7 +286,7 @@ func (c *Config) validateDynamicParallelism() {
 // BUILDKITE_ANALYTICS_TOKEN, to an OIDC token.
 func (c *Config) resolveUploadToken() {
 	if c.UploadToken == "" {
-		if c.accessTokenIsOIDC {
+		if c.AccessTokenIsOIDC {
 			// If OIDC was used to generate the bktec API access token then the same token
 			// can be used for collector uploads.
 			c.UploadToken = c.AccessToken

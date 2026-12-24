@@ -16,6 +16,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runnerplugin"
 	"github.com/buildkite/bktest/v3/internal/runners/jest"
+	"github.com/kballard/go-shellquote"
 )
 
 type DependencyReceipt struct {
@@ -49,7 +50,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if s.repo == nil {
 		return nil, false
 	}
-	keys := []string{"runtime:node"}
+	keys := []string{"runtime:node", "run:cwd", "run:command"}
 	var extra []string
 	for _, name := range s.globalEnv {
 		extra = append(extra, "env:"+name)
@@ -133,13 +134,15 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 
 // FingerprintJestDependencies snapshots the merged receipts after the last
 // attempt. Keep the original records intact, including failures and retries.
-func (r *RunResult) FingerprintJestDependencies(root string) map[string]FingerprintedReceipt {
+// command is the configured test and retry commands.
+func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedReceipt {
 	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
 	if len(r.Dependencies) == 0 {
 		return receipts
 	}
-	s := newSnapshot(root)
+	s := newSnapshot(root, command)
 	defer s.close()
+	s.started = r.jestStarted
 	root, _ = filepath.Abs(root)
 	globals, complete := s.jestGlobals(root)
 	prefix := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
@@ -154,7 +157,12 @@ func (r *RunResult) FingerprintJestDependencies(root string) map[string]Fingerpr
 					unreadable = true
 					continue
 				}
-				keys = append(keys, kind+filepath.ToSlash(name))
+				name = filepath.ToSlash(name)
+				// Records name a snapshot file even for tests without snapshots.
+				if s.lookup(kind+name) == "absent" && !strings.HasSuffix(name, ".snap") && s.vanished(name) {
+					unreadable = true
+				}
+				keys = append(keys, kind+name)
 			}
 		}
 		for _, pattern := range d.Globs {
@@ -215,6 +223,19 @@ func jestRecordDir(cmd *exec.Cmd) string {
 
 // Inline Jest configs can contain credentials and have no file to recheck.
 func jestConfigFile(args []string) (string, bool) {
+	// Include the package.json scripts that the command runs.
+	var manifest struct{ Scripts map[string]string }
+	if data, err := os.ReadFile("package.json"); err == nil {
+		_ = json.Unmarshal(data, &manifest)
+	}
+	for i := 0; i < len(args); i++ {
+		words, err := shellquote.Split(manifest.Scripts[args[i]])
+		if err != nil {
+			return "", false
+		}
+		delete(manifest.Scripts, args[i])
+		args = slices.Concat(args, words)
+	}
 	for i, arg := range args {
 		flag, value, ok := strings.Cut(arg, "=")
 		if flag != "--config" && flag != "-c" {

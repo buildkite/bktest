@@ -110,7 +110,9 @@ require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRun
 func TestJestDependencyReceipts(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
-	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
+	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "tmp/records")
+	require.NoError(t, os.Mkdir("tmp", 0755))
+	require.NoError(t, os.WriteFile("package.json", []byte(`{"scripts": {"unit": "node run.js --config custom.cjs"}}`), 0600))
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const fs = require('fs'), path = require('path')
 const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
@@ -148,9 +150,9 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	require.NoError(t, os.WriteFile("custom.cjs", nil, 0600))
 	require.NoError(t, os.WriteFile("retry.cjs", nil, 0600))
 	j := NewJest(RunnerConfig{
-		TestCommand:      "node run.js {{resultPath}} --config custom.cjs {{testExamples}}",
+		TestCommand:      "node run.js {{resultPath}} unit {{testExamples}}",
 		RetryTestCommand: "node run.js {{resultPath}} --testNamePattern {{testNamePattern}} -c=retry.cjs",
-		ResultPath:       "result.json",
+		ResultPath:       "tmp/result.json",
 	})
 	cases := []plan.TestCase{
 		{Format: plan.TestCaseFormatSelector, Value: "./a/same.js"}, {Path: "missed.js"},
@@ -197,13 +199,13 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
 	}
 
-	fingerprinted := r.FingerprintJestDependencies(root)
+	fingerprinted := r.FingerprintJestDependencies(root, "")
 	got := fingerprinted[d.Selector]
 	assert.Empty(t, got.IncompleteReasons())
 	assert.Equal(t, TestStatusPassed, got.Result)
 	assert.True(t, got.FailedOnAnyAttempt)
 	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
-	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, keys))
+	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, "", keys))
 	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
 	assert.Equal(t, emptyBlob, got.Fingerprints["file:custom.cjs"])
 	assert.Equal(t, emptyBlob, got.Fingerprints["file:retry.cjs"])
@@ -211,15 +213,13 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
 
 	require.NoError(t, os.Mkdir(first, 0755))
-	fingerprinted = r.FingerprintJestDependencies(root)
+	fingerprinted = r.FingerprintJestDependencies(root, "")
 	got = fingerprinted[d.Selector]
-	assert.Empty(t, got.IncompleteReasons())
-	assert.Equal(t, "directory", got.Fingerprints["file:first"])
-	assert.Equal(t, emptyBlob, got.Fingerprints["dir:first"])
+	assert.Equal(t, []string{"unreadable_dependency"}, got.IncompleteReasons(), "created after the test looked for it")
 
 	require.NoError(t, os.Remove(first))
 	require.NoError(t, os.WriteFile(first, nil, 0600)) // Can't list a regular file.
-	fingerprinted = r.FingerprintJestDependencies(root)
+	fingerprinted = r.FingerprintJestDependencies(root, "")
 	incomplete := fingerprinted["incomplete.js"]
 	assert.Equal(t, []string{"child_process", "unreadable_dependency", "worker_thread"}, incomplete.IncompleteReasons())
 	assert.NotContains(t, incomplete.Fingerprints, "dir:first")

@@ -150,7 +150,7 @@ type Config struct {
 	TestProcessEnv map[string]string `json:"-"`
 
 	// Set to true if AccessToken was unset and an OIDC token was generated instead
-	accessTokenIsOIDC bool
+	AccessTokenIsOIDC bool `json:"-"`
 	// errs is a map of environment variables name and the validation errors associated with them.
 	errs InvalidConfigError
 }
