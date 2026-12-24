@@ -24,9 +24,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/version"
 )
 
-// FetchDependencyFingerprints is experimental. Only explicit callers fetch keys;
-// recording dependencies does not opt a build into reading them.
-func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, locationPrefix, command string) (map[string]string, error) {
+func fetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, locationPrefix, command string) (map[string]string, error) {
 	// Don't spend the full plan retry budget on an optional lookup.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -44,23 +42,20 @@ func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteS
 	return runner.FingerprintDependencies(root, command, keys), nil
 }
 
-const resultHistoryStrategy = "result_history"
-
 func testCommands(cfg *config.Config) string {
 	return cfg.TestCommand + "\x00" + cfg.RetryCommand
 }
 
 func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) func() *api.DependencyMapParams {
 	inputs := sync.OnceValue(func() *api.DependencyMapParams {
-		fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix, testCommands(cfg))
+		fingerprints, err := fetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, cfg.LocationPrefix, testCommands(cfg))
 		if err != nil || len(fingerprints) == 0 {
 			printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
 			return nil
 		}
 		return &api.DependencyMapParams{Fingerprints: fingerprints}
 	})
-	// Matrix jobs share a default plan identifier even when their inputs differ.
-	// Parallel jobs must keep sharing one plan.
+	// Matrix jobs share the default identifier despite different inputs; parallel jobs must share one plan.
 	if cfg.SelectionStrategy == resultHistoryStrategy && cfg.Parallelism <= 1 && cfg.MaxParallelism == 0 &&
 		cfg.Identifier == cfg.BuildID+"/"+cfg.StepID && inputs() != nil {
 		values, _ := json.Marshal(inputs())
@@ -69,7 +64,7 @@ func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.C
 	return inputs
 }
 
-func configureJestUpload(cfg *config.Config) {
+func limitJestRecordingToUploads(cfg *config.Config) {
 	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
 	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
 		return
@@ -100,13 +95,12 @@ func hasDependencyResult(result *runner.RunResult) bool {
 	return false
 }
 
-func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, prefix string) error {
+func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Config, result *runner.RunResult, locationPrefix string) error {
 	if !hasDependencyResult(result) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-
 	root, err := checkoutRoot()
 	if err != nil {
 		return err
@@ -116,7 +110,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return err
 	}
 	warnLongSelectors(receipts)
-	bodies, uploaded, err := dependencyUploads(receipts, prefix, maxUploadSize)
+	bodies, uploaded, err := dependencyUploads(receipts, locationPrefix, maxUploadSize)
 	if err != nil || len(bodies) == 0 {
 		return err
 	}
@@ -220,7 +214,7 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 }
 
 // dependencyUploads halves the receipts until each upload fits the limit.
-func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix string, limit uploadSize) ([][]byte, int, error) {
+func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, locationPrefix string, limit uploadSize) ([][]byte, int, error) {
 	selectors := slices.Sorted(maps.Keys(receipts))
 	var recorderVersion string
 	for _, selector := range selectors {
@@ -231,7 +225,7 @@ func dependencyUploads(receipts map[string]runner.FingerprintedReceipt, prefix s
 	metadata := map[string]string{
 		"_type": "metadata", "schema_version": "buildkite.tests.dependencies.upload.v1",
 		"producer": "bktest", "producer_version": version.Version, "test_runner": "jest",
-		"recorder_version": recorderVersion, "location_prefix": prefix,
+		"recorder_version": recorderVersion, "location_prefix": locationPrefix,
 	}
 	var bodies [][]byte
 	var tooLarge []string

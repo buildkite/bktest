@@ -27,6 +27,8 @@ const (
 	PlanOutputPlanOut
 )
 
+const resultHistoryStrategy = "result_history"
+
 var planWriter io.Writer = os.Stdout
 
 var (
@@ -274,8 +276,7 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 		}
 	}
 	p, raw, err := apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
-	// Older servers may reject the experimental request. Retry once
-	// without selection so an unrelated bad request still surfaces.
+	// Older servers may reject dependency selection; one retry without it still surfaces other bad requests.
 	if _, rejected := errors.AsType[*api.BadRequestError](err); rejected && params.DependencyMap != nil {
 		printWarning(os.Stderr, "Test Engine rejected dependency selection. Requesting the full suite.")
 		params.Selection = nil

@@ -1,12 +1,10 @@
 package runner
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -20,9 +18,8 @@ import (
 )
 
 type DependencyReceipt struct {
-	Selector string
-	Result   TestStatus
-	// FailedOnAnyAttempt remains true even when a later retry passes.
+	Selector           string
+	Result             TestStatus
 	FailedOnAnyAttempt bool
 	RecorderVersions
 	Files, Globs, Dirs []string
@@ -43,7 +40,7 @@ type FingerprintedReceipt struct {
 }
 
 // Match the Jest recorder's escaping of literal path components.
-var globLiteral = regexp.MustCompile(`[\\*?\[\]{}~]`)
+var globMeta = regexp.MustCompile(`[\\*?\[\]{}~]`)
 
 func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if s.repo == nil {
@@ -61,7 +58,7 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 				continue
 			}
 			name = strings.TrimPrefix(name, "./")
-			if globLiteral.MatchString(name) {
+			if globMeta.MatchString(name) {
 				extra = append(extra, "glob-content:"+name)
 			} else {
 				extra = append(extra, "file:"+name)
@@ -114,7 +111,7 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 		for _, name := range files {
 			keys = append(keys, "file:"+path.Join(dir, name))
 		}
-		base := globLiteral.ReplaceAllString(dir, `\$0`)
+		base := globMeta.ReplaceAllString(dir, `\$0`)
 		patterns = append(patterns, path.Join(base, "babel.config.*"))
 		if dir == "." {
 			break
@@ -131,19 +128,15 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 	return keys
 }
 
-// FingerprintJestDependencies snapshots the merged receipts after the last
-// attempt. Keep the original records intact, including failures and retries.
+// FingerprintJestDependencies runs after the last attempt and leaves r.Dependencies unchanged.
 func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedReceipt {
 	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
-	if len(r.Dependencies) == 0 {
-		return receipts
-	}
 	s := newSnapshot(root, command)
 	defer s.close()
 	root, _ = filepath.Abs(root)
 	globals, complete := s.jestGlobals(root)
 	prefix := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
-	globPrefix := globLiteral.ReplaceAllString(prefix, `\$0`)
+	globPrefix := globMeta.ReplaceAllString(prefix, `\$0`)
 	for _, d := range r.Dependencies {
 		var keys []string
 		unreadable := !complete || (d.RuntimeVersion != "" && globals["runtime:node"] != d.RuntimeVersion)
@@ -194,22 +187,6 @@ type jestRecord struct {
 	PartialRun         *bool  `json:"partial_run"`
 	Files, Globs, Dirs []string
 	IncompleteReason   json.RawMessage `json:"incomplete_reason"`
-}
-
-// A previous job's full record must never cover a missing or filtered run.
-func jestRecordDir(cmd *exec.Cmd) string {
-	const key = "BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR"
-	base := os.Getenv(key)
-	if base == "" {
-		base = "tmp/jest-depmap/records"
-	}
-	// The recorder creates the directory when it writes its first record.
-	dir, err := filepath.Abs(filepath.Join(base, "attempt-"+rand.Text()))
-	if err != nil {
-		return ""
-	}
-	cmd.Env = environmentWithOverrides(cmd.Env, map[string]string{key: dir})
-	return dir
 }
 
 // Inline Jest configs can contain credentials and have no file to recheck.

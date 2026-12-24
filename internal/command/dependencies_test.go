@@ -56,12 +56,12 @@ func TestFetchDependencyFingerprints(t *testing.T) {
 	}))
 	defer server.Close()
 	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org", AccessToken: "token"})
-	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "packages/web/", "")
+	got, err := fetchDependencyFingerprints(t.Context(), client, "suite", "packages/web/", "")
 	require.NoError(t, err)
 	require.Equal(t, recorded, got)
 
 	require.NoError(t, os.WriteFile("a.js", []byte("changed"), 0600))
-	got, err = FetchDependencyFingerprints(t.Context(), client, "suite", "packages/web/", "")
+	got, err = fetchDependencyFingerprints(t.Context(), client, "suite", "packages/web/", "")
 	require.NoError(t, err)
 	assert.Equal(t, result.FingerprintJestDependencies(root, "")["a.js"].Fingerprints, got)
 	assert.NotEqual(t, recorded["file:packages/web/a.js"], got["file:packages/web/a.js"])
@@ -76,7 +76,7 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	}))
 	defer server.Close()
 	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org"})
-	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "", "")
+	got, err := fetchDependencyFingerprints(t.Context(), client, "suite", "", "")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{}, got)
 }

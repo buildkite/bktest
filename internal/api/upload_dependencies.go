@@ -21,7 +21,7 @@ func (c *Client) UploadDependencies(ctx context.Context, token string, body []by
 	var err error
 	_ = r.DoWithContext(ctx, func(r *roko.Retrier) error {
 		var retry bool
-		if retry, err = c.uploadDependencies(ctx, token, body); !retry {
+		if retry, err = c.postDependencies(ctx, token, body); !retry {
 			r.Break()
 		}
 		return err
@@ -29,7 +29,7 @@ func (c *Client) UploadDependencies(ctx context.Context, token string, body []by
 	return err
 }
 
-func (c *Client) uploadDependencies(ctx context.Context, token string, body []byte) (retry bool, err error) {
+func (c *Client) postDependencies(ctx context.Context, token string, body []byte) (retry bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	url := strings.TrimRight(c.UploadBaseURL, "/") + "/v1/dependencies"

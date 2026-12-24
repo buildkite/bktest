@@ -144,7 +144,7 @@ func (p *PluginRunner) Run(result *RunResult, tests []plan.TestCase, retry bool)
 	}
 	cmd := commandWithEnvironment(p, prepared.Argv[0], prepared.Argv[1:])
 	if recordsJestDependencies(p, cmd) {
-		dir := jestRecordDir(cmd)
+		dir := setJestRecordDir(cmd)
 		defer result.collectJestDependencies(dir, tests, retry, p.info.Config.ResultPath, cmd.Args[1:])
 	}
 	cmdErr := runPreparedCommand(cmd, prepared.StdoutPath)
