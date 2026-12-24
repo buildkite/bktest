@@ -234,7 +234,7 @@ func jestConfigFile(args []string) (string, bool) {
 			return "", false
 		}
 		delete(manifest.Scripts, args[i])
-		args = slices.Concat(args, words)
+		args = append(args, words...)
 	}
 	for i, arg := range args {
 		flag, value, ok := strings.Cut(arg, "=")
