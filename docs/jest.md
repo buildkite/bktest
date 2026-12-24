@@ -26,7 +26,7 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 ## Record dependencies
 
 > [!WARNING]
-> Dependency recording is experimental and disabled by default. Set the flag only for `bktest run` jobs that can [upload dependencies to Test Engine](#upload-dependencies). Leave it unset for `bktest pool run`, which doesn't upload dependencies.
+> Dependency recording is experimental. Set the flag only for `bktest run` jobs that can [upload dependencies to Test Engine](#upload-dependencies). Leave it unset for `bktest pool run`, which doesn't upload dependencies.
 
 Install `buildkite-test-collector` 1.18.0 or later and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. Recording works with or without OpenTelemetry.
 
