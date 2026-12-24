@@ -146,7 +146,7 @@ func planOut(ctx context.Context, cfg *config.Config, testTargets []string, apiC
 	}
 	defer closeOut()
 
-	testPlan, raw, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner)
+	testPlan, raw, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner, dependencyPlanInputs(ctx, apiClient, cfg))
 	if err != nil {
 		// Fatal errors (auth, forbidden, bad request) are returned; soft
 		// errors (timeout, billing, disabled, not found) fall through to a
@@ -260,7 +260,7 @@ func makeFallbackPlan(cfg *config.Config) plan.TestPlan {
 
 // requestTestPlan builds the request parameters and asks the server for a plan,
 // returning the decoded plan and the raw JSON response.
-func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner) (plan.TestPlan, json.RawMessage, error) {
+func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner, inputs func() *api.DependencyMapParams) (plan.TestPlan, json.RawMessage, error) {
 	autoCollectGitMetadata(ctx, cfg, newGitRunner())
 	params, err := createRequestParam(ctx, cfg, testTargets, *apiClient, testRunner)
 	if err != nil {
@@ -268,7 +268,7 @@ func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []stri
 	}
 
 	if cfg.SelectionStrategy == resultHistoryStrategy {
-		params.DependencyMap = dependencyPlanInputs(ctx, apiClient, cfg)
+		params.DependencyMap = inputs()
 		if params.DependencyMap == nil {
 			params.Selection = nil
 		}
@@ -313,7 +313,7 @@ func emptyPlan(cfg *config.Config, p plan.TestPlan) bool {
 // when the server errors or returns an error plan, so the caller always gets a
 // plan. Used by the --json and --pipeline-upload output modes.
 func createTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner) (plan.TestPlan, error) {
-	testPlan, _, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner)
+	testPlan, _, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner, dependencyPlanInputs(ctx, apiClient, cfg))
 	if err != nil {
 		return makeFallbackPlan(cfg), err
 	}

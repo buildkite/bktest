@@ -11,7 +11,7 @@ import (
 )
 
 func TestJestDependenciesWithoutFreshReport(t *testing.T) {
-	root := t.TempDir()
+	root := realTempDir(t)
 	t.Chdir(root)
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
@@ -34,6 +34,14 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults: [{name: file, sta
 	require.Equal(t, TestStatusPassed, passing.Dependencies[file].Result)
 
 	t.Setenv("FAIL", "1")
+	// bktest leaves a report behind a symlink in place.
+	require.NoError(t, os.Rename("report.json", "target.json"))
+	require.NoError(t, os.Symlink("target.json", "report.json"))
+	linked := NewRunResult(nil)
+	require.Error(t, j.Run(linked, cases, false))
+	assert.Contains(t, linked.Dependencies[file].IncompleteReasons(), "no_record")
+
+	require.NoError(t, os.Rename("target.json", "report.json"))
 	failed := NewRunResult(nil)
 	require.Error(t, j.Run(failed, cases, false))
 	assert.Equal(t, RunStatusUnknown, failed.Status())
@@ -43,7 +51,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults: [{name: file, sta
 }
 
 func TestJestDependencyMutedFailures(t *testing.T) {
-	t.Chdir(t.TempDir())
+	t.Chdir(realTempDir(t))
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	require.NoError(t, os.WriteFile("run.js", []byte(`
 const retry = process.argv[3] === '--testNamePattern'
@@ -108,7 +116,7 @@ require('fs').writeFileSync(process.argv[2], JSON.stringify({testResults, numRun
 }
 
 func TestJestDependencyReceipts(t *testing.T) {
-	t.Chdir(t.TempDir())
+	t.Chdir(realTempDir(t))
 	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
 	t.Setenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR", "records")
 	require.NoError(t, os.WriteFile("run.js", []byte(`
@@ -123,8 +131,11 @@ function run(file, status, options = {}) {
   testResults.push({name, status, assertionResults: file === 'error' ? [] : [
     {title: 'example', status}, {title: 'other', status: retry ? 'pending' : 'passed'}
   ]})
+  const root = process.cwd(), config = path.resolve(retry ? 'retry.cjs' : 'custom.cjs')
   const record = {version: 1, test_runner: 'jest', test_runner_version: '29.7.0',
     recorder_version: '2', runtime_version: process.versions.node, test_file: name, partial_run: retry,
+    config_id: require('crypto').createHash('sha1').update(root + config + '0').digest('hex').slice(0, 32),
+    root_dir: root, projects: [''], modules: [], missing: [name, input],
     files: [name, input], dirs: [input], globs: [input + '/*'], recorder_ms: 1.5,
     incomplete_reason: null, ...options}
   const output = file === 'missing' && retry ? path.dirname(dir) : dir
@@ -178,7 +189,7 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	}
 	assert.Empty(t, d.IncompleteReasons())
 	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
-	assert.Equal(t, []string{a, filepath.Join(root, "custom.cjs"), first, filepath.Join(root, "retry.cjs"), second}, d.Files)
+	assert.Equal(t, []string{a, first, second}, d.Files)
 	assert.Equal(t, []string{first, second}, d.Dirs)
 	assert.Equal(t, []string{first + "/*", second + "/*"}, d.Globs)
 	assert.Equal(t, 3.0, d.RecorderMS)
@@ -197,13 +208,13 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[filepath.Join(root, file)].IncompleteReasons(), file)
 	}
 
-	fingerprinted := r.FingerprintJestDependencies(root)
+	fingerprinted := r.FingerprintJestDependencies(root, "")
 	got := fingerprinted[d.Selector]
 	assert.Empty(t, got.IncompleteReasons())
 	assert.Equal(t, TestStatusPassed, got.Result)
 	assert.True(t, got.FailedOnAnyAttempt)
 	keys := []string{"runtime:node", "file:a/same.js", "file:first", "file:second", "dir:first", "dir:second", "glob:first/*", "glob:second/*"}
-	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, keys))
+	assert.Subset(t, got.Fingerprints, FingerprintDependencies(root, "", keys))
 	assert.Equal(t, d.RuntimeVersion, got.Fingerprints["runtime:node"])
 	assert.Equal(t, emptyBlob, got.Fingerprints["file:custom.cjs"])
 	assert.Equal(t, emptyBlob, got.Fingerprints["file:retry.cjs"])
@@ -211,15 +222,13 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 	assert.Equal(t, []string{"no_record"}, partial.IncompleteReasons())
 
 	require.NoError(t, os.Mkdir(first, 0755))
-	fingerprinted = r.FingerprintJestDependencies(root)
+	fingerprinted = r.FingerprintJestDependencies(root, "")
 	got = fingerprinted[d.Selector]
-	assert.Empty(t, got.IncompleteReasons())
-	assert.Equal(t, "directory", got.Fingerprints["file:first"])
-	assert.Equal(t, emptyBlob, got.Fingerprints["dir:first"])
+	assert.Equal(t, []string{"unreadable_dependency"}, got.IncompleteReasons(), "created after the test looked for it")
 
 	require.NoError(t, os.Remove(first))
 	require.NoError(t, os.WriteFile(first, nil, 0600)) // Can't list a regular file.
-	fingerprinted = r.FingerprintJestDependencies(root)
+	fingerprinted = r.FingerprintJestDependencies(root, "")
 	incomplete := fingerprinted["incomplete.js"]
 	assert.Equal(t, []string{"child_process", "unreadable_dependency", "worker_thread"}, incomplete.IncompleteReasons())
 	assert.NotContains(t, incomplete.Fingerprints, "dir:first")
@@ -233,14 +242,4 @@ fs.writeFileSync(process.argv[2], JSON.stringify({testResults}))
 		require.NoError(t, j.Run(r, cases, false))
 		assert.Equal(t, []string{"no_record"}, r.Dependencies[a].IncompleteReasons(), extra)
 	}
-
-	inline := NewJest(RunnerConfig{
-		TestCommand: `node run.js {{resultPath}} --config='{"verbose":true}' {{testExamples}}`,
-		ResultPath:  "result.json",
-	})
-	t.Setenv("EXTRA_RECORD", "")
-	r = NewRunResult(nil)
-	require.NoError(t, inline.Run(r, cases, false))
-	assert.Equal(t, []string{"unreadable_dependency"}, r.Dependencies[a].IncompleteReasons())
-	assert.Equal(t, []string{a, first}, r.Dependencies[a].Files)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/buildkite/bktest/v3/internal/api"
@@ -23,7 +25,7 @@ import (
 
 // FetchDependencyFingerprints is experimental. Only explicit callers fetch keys;
 // recording dependencies does not opt a build into reading them.
-func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, variant, locationPrefix string) (map[string]string, error) {
+func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteSlug, variant, locationPrefix, command string) (map[string]string, error) {
 	// Don't spend the full plan retry budget on an optional lookup.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -38,30 +40,56 @@ func FetchDependencyFingerprints(ctx context.Context, client *api.Client, suiteS
 	if err != nil {
 		return nil, err
 	}
-	return runner.FingerprintDependencies(root, keys), nil
+	return runner.FingerprintDependencies(root, command, keys), nil
 }
 
 const resultHistoryStrategy = "result_history"
 
-func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) *api.DependencyMapParams {
-	fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, "", cfg.LocationPrefix)
-	if err != nil || len(fingerprints) == 0 {
-		printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
-		return nil
+func testCommands(cfg *config.Config) string {
+	return cfg.TestCommand + "\x00" + cfg.RetryCommand
+}
+
+// dependencyPlanInputs returns a function that gathers the inputs once. Jobs that
+// need one plan to split between them call it only when that plan doesn't exist.
+func dependencyPlanInputs(ctx context.Context, client *api.Client, cfg *config.Config) func() *api.DependencyMapParams {
+	inputs := sync.OnceValue(func() *api.DependencyMapParams {
+		// With an API token, Test Engine can't tell that this job uploads dependencies,
+		// and a partial run would upload them for only the tests it selected.
+		if uploadsJestDependencies(cfg) && !cfg.AccessTokenIsOIDC {
+			printWarning(os.Stderr, "This job uploads Jest dependencies. Requesting the full suite.")
+			return nil
+		}
+		fingerprints, err := FetchDependencyFingerprints(ctx, client, cfg.SuiteSlug, "", cfg.LocationPrefix, testCommands(cfg))
+		if err != nil || len(fingerprints) == 0 {
+			printWarning(os.Stderr, "No usable dependency fingerprints. Requesting the full suite.")
+			return nil
+		}
+		return &api.DependencyMapParams{Fingerprints: fingerprints}
+	})
+	// Matrix jobs share a step, and so a default plan identifier, even when their inputs differ.
+	if cfg.SelectionStrategy == resultHistoryStrategy && cfg.Parallelism <= 1 && cfg.MaxParallelism == 0 &&
+		cfg.Identifier == cfg.BuildID+"/"+cfg.StepID && inputs() != nil {
+		values, _ := json.Marshal(inputs())
+		cfg.Identifier += fmt.Sprintf("/%x", sha256.Sum256(values))[:17]
 	}
-	return &api.DependencyMapParams{Fingerprints: fingerprints}
+	return inputs
+}
+
+const uploadDependenciesFlag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
+
+func uploadsJestDependencies(cfg *config.Config) bool {
+	source := os.Getenv("BUILDKITE_SOURCE")
+	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
+	return cfg.TestRunner == "jest" && os.Getenv(uploadDependenciesFlag) == "1" &&
+		cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
+		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
 }
 
 func configureJestRecording(cfg *config.Config) {
-	const flag = "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES"
-	if cfg.TestRunner != "jest" || os.Getenv(flag) != "1" {
+	if cfg.TestRunner != "jest" || os.Getenv(uploadDependenciesFlag) != "1" {
 		return
 	}
-	source := os.Getenv("BUILDKITE_SOURCE")
-	pr := os.Getenv("BUILDKITE_PULL_REQUEST")
-	upload := cfg.OIDC && cfg.JobID != "" && cfg.Branch != "" &&
-		(source == "webhook" || source == "schedule") && os.Getenv("BUILDKITE_TAG") == "" && (pr == "" || pr == "false")
-	if upload {
+	if uploadsJestDependencies(cfg) {
 		if strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")) != "" {
 			fmt.Fprintln(os.Stderr, "bktest: BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES replaces the built-in shared files, including lockfiles, package.json and the Jest, Babel and TypeScript configs. Only the listed files are tracked as shared inputs.")
 		}
@@ -71,7 +99,7 @@ func configureJestRecording(cfg *config.Config) {
 	if cfg.TestProcessEnv == nil {
 		cfg.TestProcessEnv = make(map[string]string)
 	}
-	cfg.TestProcessEnv[flag] = "0"
+	cfg.TestProcessEnv[uploadDependenciesFlag] = "0"
 }
 
 func hasDependencyResult(result *runner.RunResult) bool {
@@ -92,7 +120,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err != nil {
 		return err
 	}
-	receipts := result.FingerprintJestDependencies(root)
+	receipts := result.FingerprintJestDependencies(root, testCommands(cfg))
 	body, err := dependencyMap(receipts, prefix)
 	if err != nil {
 		return err
@@ -134,7 +162,11 @@ func checkoutRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if root := os.Getenv("BUILDKITE_BUILD_CHECKOUT_PATH"); root != "" {
+	// Either path can go through a symlink.
+	if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+		return "", err
+	}
+	if root, err := filepath.EvalSymlinks(os.Getenv("BUILDKITE_BUILD_CHECKOUT_PATH")); err == nil && root != "" {
 		if rel, err := filepath.Rel(root, cwd); err == nil && filepath.IsLocal(rel) {
 			return root, nil
 		}

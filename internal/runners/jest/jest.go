@@ -141,6 +141,7 @@ type Example struct {
 	Title          string   `json:"title"`
 	AncestorTitles []string `json:"ancestorTitles"`
 	Duration       *float64 `json:"duration"`
+	Invocations    int      `json:"invocations"`
 	Location       struct {
 		Line   int
 		Column int

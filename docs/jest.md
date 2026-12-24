@@ -34,9 +34,24 @@ For `npx jest` and `jest`, bktest supplies the collector runtime unless any proj
 
 The collector writes one JSON record per test file to `<rootDir>/tmp/jest-depmap/records`. Set `BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR` to change the directory. Start each run with an empty directory and keep full records when `--testNamePattern` retries produce partial ones.
 
-By default, bktest tracks `jest.config.*` files with JavaScript, TypeScript or JSON extensions, `tsconfig*.json`, `.babelrc*` and `.babelignore` across the checkout. It also checks for `babel.config.*`, `package.json` and lockfiles in the working directory and its parents up to the checkout root.
+By default, bktest tracks `jest.config.*` files with JavaScript, TypeScript or JSON extensions, `tsconfig*.json`, `.babelrc*`, `.babelignore`, `.swcrc`, `.browserslistrc` and `browserslist` across the checkout. It also checks for `babel.config.*`, `package.json`, lockfiles and `patches/` in the working directory and its parents up to the checkout root.
 
-The collector records local modules named in Jest's configuration for the runtime, test runner, test environment, global setup and teardown, transforms, resolver and snapshot resolver. Run the full suite when an untracked input changes, such as an environment set by `@jest-environment`, a `jest.preset.js`, or a nested `package.json` or `babel.config.*` outside the working directory and its parents. Files these modules or configs import outside Jest's test sandbox are untracked unless bktest also tracks them as shared files.
+Each record also covers the test command, the working directory, the operating system, the Jest config the file ran with, the local modules that Jest loads outside its test sandbox, such as transforms and global setup, and what those import. A separate `bktest plan` step must use the same test command, working directory and Node.js version as the step that records, or every test runs.
+
+A test file runs every time if bktest can't tell what it depends on. That happens when the file:
+
+- starts a child process or a worker thread
+- connects to a server that it didn't start itself, such as one from `globalSetup`
+- loads a native module, `node:sqlite` or `node:wasi`
+- lists, copies or renames a directory tree
+- uses files outside the checkout, except in a directory from `fs.mkdtempSync`
+- reads a file that changes during the run
+- uses a Jest config, or a transform, reporter, environment or global setup module, that starts a child process, calls `fetch`, or imports or reads anything other than a path written out in full
+- uses ts-jest without [`isolatedModules: true`](https://kulshekhar.github.io/ts-jest/docs/getting-started/options/isolatedModules) in its transform options, because type checking reads files that the test never loads
+
+Run the full suite when anything else changes, such as an environment variable you don't [list](#set-shared-inputs), a file's times, owner or group permissions, or a file that an installed package reads for your Jest config or while Jest transforms your code.
+
+Buildkite doesn't combine `matrix` with `parallelism`. If you set the parallel job variables yourself, give each matrix variant its own `--plan-identifier`, or the variants share one plan.
 
 Upgrading bktest or the collector does not invalidate older records. A record can still let a test skip for up to seven days after the record was written, even if it lacks a newly tracked input.
 
@@ -62,7 +77,7 @@ If any file passed or failed, bktest sends one map of paths, fingerprints and ou
 
 ### Set shared inputs
 
-Setting `BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES` replaces all built-in shared files. Listing only `.env.test` drops lockfiles, `package.json`, and the Jest, Babel and TypeScript configs from the shared list. The collector does not record installed packages, so without lockfiles a package upgrade can leave tests eligible to skip. Leave the setting unset or blank to keep the defaults. bktest still tracks the Node.js version and files the collector records for each test.
+Setting `BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES` replaces all built-in shared files. Listing only `.env.test` drops lockfiles, `package.json`, and the Jest, Babel and TypeScript configs from the shared list. The collector does not record installed packages, so without lockfiles a package upgrade can leave tests eligible to skip. Leave the setting unset or blank to keep the defaults. bktest still tracks what each record covers.
 
 Copy this list to keep the default files when running from the checkout root, then remove or add lines as needed:
 
@@ -74,16 +89,19 @@ yarn.lock
 pnpm-lock.yaml
 bun.lock
 bun.lockb
+patches/**
 babel.config.*
 **/.babelrc*
 **/.babelignore
+**/.swcrc
+**/{.browserslistrc,browserslist}
 **/jest.config{,.*}.{js,ts,mjs,cjs,mts,cts,json}
 **/tsconfig*.json'
 ```
 
 List one file or [glob](https://github.com/DrJosh9000/zzglob?tab=readme-ov-file#pattern-syntax) per line, relative to the checkout root. Spaces within a line are part of the path. To track a directory's contents, use a glob such as `fixtures/**`. Globs skip `.git` and `node_modules`. Missing files and globs with no matches are valid inputs, so bktest can detect when those files appear.
 
-To keep the defaults when running from `packages/web`, also list `package.json`, the lockfile names and `babel.config.*` under both `packages/web/` and `packages/`. For example, add `packages/web/package.json` and `packages/web/yarn.lock` for a workspace with its own manifest and lockfile. The override does not search parent directories for you.
+To keep the defaults when running from `packages/web`, also list `package.json`, the lockfile names, `patches/**` and `babel.config.*` under both `packages/web/` and `packages/`. For example, add `packages/web/package.json` and `packages/web/yarn.lock` for a workspace with its own manifest and lockfile. The override does not search parent directories for you.
 
 Only recording reads the files list. A separate `bktest plan` step does not need it, because planning checks the inputs each record contains.
 

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/buildkite/bktest/v3/internal/plan"
 	"github.com/buildkite/bktest/v3/internal/runnerplugin"
@@ -26,6 +27,9 @@ type DependencyReceipt struct {
 	RecorderVersions
 	Files, Globs, Dirs []string
 	RecorderMS         float64
+	modules            []string
+	projects           []jestProject
+	present            map[string]bool // Files that existed when an attempt read them.
 	reasons            []string
 	full               bool
 	fileError          bool
@@ -45,16 +49,21 @@ type FingerprintedReceipt struct {
 // Match the Jest recorder's escaping of literal path components.
 var globLiteral = regexp.MustCompile(`[\\*?\[\]{}~]`)
 
-func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
+func (s *snapshot) jestGlobals() (map[string]string, bool) {
 	if s.repo == nil {
 		return nil, false
 	}
-	keys := []string{"runtime:node"}
+	keys := slices.Clone(jobInputs)
+	command := importedFiles{complete: true}
+	if files := s.commandFiles(); len(files) > 0 {
+		command = s.importsOf(files...)
+	}
+	keys = append(keys, command.keys...)
 	var extra []string
 	for _, name := range s.globalEnv {
 		extra = append(extra, "env:"+name)
 	}
-	if files := strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES")); files != "" {
+	if files := customGlobalFiles(); files != "" {
 		for line := range strings.SplitSeq(files, "\n") {
 			name := strings.TrimSpace(line)
 			if name == "" {
@@ -68,17 +77,15 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 			}
 		}
 	} else {
-		defaults := s.defaultJestFileKeys(root)
-		if defaults == nil {
-			return nil, false
-		}
-		keys = append(keys, defaults...)
+		keys = append(keys, s.defaultJestFileKeys()...)
 	}
 	keys = uniqueInputs(append(keys, extra...))
 	values := s.values(keys)
 	unreadableExtra := false
 	for _, key := range extra {
-		if values[key] == "" || values[key] == "directory" {
+		name, isFile := strings.CutPrefix(key, "file:")
+		info, err := s.repo.Stat(name)
+		if values[key] == "" || (isFile && err == nil && info.IsDir()) {
 			delete(values, key)
 			unreadableExtra = true
 		}
@@ -86,46 +93,53 @@ func (s *snapshot) jestGlobals(root string) (map[string]string, bool) {
 	if unreadableExtra {
 		fmt.Fprintln(os.Stderr, "bktest: could not fingerprint a shared Jest input; check BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES and BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV. Use a glob for directory contents.")
 	}
-	return values, len(values) == len(keys)
+	return values, command.complete && len(values) == len(keys)
 }
 
-// Jest can load config before the recorder starts. Include the working directory
-// and its ancestors up to the checkout root, where a workspace may share a lockfile.
-func (s *snapshot) defaultJestFileKeys(root string) []string {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil
+func customGlobalFiles() string {
+	return strings.TrimSpace(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES"))
+}
+
+// installKeys identifies the packages installed for a directory. It includes the
+// parents up to the checkout root, where a workspace may share a lockfile.
+func installKeys(dir string) []string {
+	var keys []string
+	for _, dir := range parents(dir) {
+		for _, name := range []string{
+			"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
+		} {
+			keys = append(keys, "file:"+path.Join(dir, name))
+		}
+		keys = append(keys, "glob-content:"+path.Join(globLiteral.ReplaceAllString(dir, `\$0`), "patches/**"))
 	}
-	dir, err := filepath.Rel(root, cwd)
-	if err != nil || !filepath.IsLocal(dir) {
-		dir = "."
-	}
+	return keys
+}
+
+// Jest can load config before the recorder starts.
+func (s *snapshot) defaultJestFileKeys() []string {
+	const tsconfigs = "**/tsconfig*.json"
 	keys := []string{
 		"glob-content:**/jest.config{,.*}.{js,ts,mjs,cjs,mts,cts,json}",
-		"glob-content:**/tsconfig*.json",
+		"glob-content:" + tsconfigs,
+		"glob-content:**/.swcrc",
+		"glob-content:**/{.browserslistrc,browserslist}",
+	}
+	if _, matches := s.glob(tsconfigs); len(matches) > 0 {
+		keys = append(keys, s.importsOf(matches...).keys...)
 	}
 	// Babel also resolves configuration relative to each transformed source file.
 	patterns := []string{"**/.babelrc*", "**/.babelignore"}
-	files := []string{
-		"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
-		"pnpm-lock.yaml", "bun.lock", "bun.lockb", ".babelrc", ".babelignore",
-	}
-	for dir = filepath.ToSlash(dir); ; dir = path.Dir(dir) {
-		for _, name := range files {
-			keys = append(keys, "file:"+path.Join(dir, name))
-		}
-		base := globLiteral.ReplaceAllString(dir, `\$0`)
-		patterns = append(patterns, path.Join(base, "babel.config.*"))
-		if dir == "." {
-			break
-		}
+	keys = append(keys, installKeys(s.workingDir())...)
+	for _, dir := range parents(s.workingDir()) {
+		keys = append(keys, "file:"+path.Join(dir, ".babelrc"), "file:"+path.Join(dir, ".babelignore"))
+		patterns = append(patterns, path.Join(globLiteral.ReplaceAllString(dir, `\$0`), "babel.config.*"))
 	}
 	for _, pattern := range patterns {
 		id, matches := s.glob(pattern)
 		s.cache["glob:"+pattern] = id
 		keys = append(keys, "glob:"+pattern)
-		for _, match := range matches {
-			keys = append(keys, "file:"+match)
+		if len(matches) > 0 {
+			keys = append(keys, s.importsOf(matches...).keys...) // Including the files they extend.
 		}
 	}
 	return keys
@@ -133,15 +147,17 @@ func (s *snapshot) defaultJestFileKeys(root string) []string {
 
 // FingerprintJestDependencies snapshots the merged receipts after the last
 // attempt. Keep the original records intact, including failures and retries.
-func (r *RunResult) FingerprintJestDependencies(root string) map[string]FingerprintedReceipt {
+// command is the configured test and retry commands.
+func (r *RunResult) FingerprintJestDependencies(root, command string) map[string]FingerprintedReceipt {
 	receipts := make(map[string]FingerprintedReceipt, len(r.Dependencies))
 	if len(r.Dependencies) == 0 {
 		return receipts
 	}
-	s := newSnapshot(root)
+	s := newSnapshot(root, command)
 	defer s.close()
-	root, _ = filepath.Abs(root)
-	globals, complete := s.jestGlobals(root)
+	s.started = r.jestStarted
+	root = s.root
+	globals, complete := s.jestGlobals()
 	prefix := strings.TrimSuffix(filepath.ToSlash(root), "/") + "/"
 	globPrefix := globLiteral.ReplaceAllString(prefix, `\$0`)
 	for _, d := range r.Dependencies {
@@ -151,10 +167,17 @@ func (r *RunResult) FingerprintJestDependencies(root string) map[string]Fingerpr
 			for _, path := range paths {
 				name, err := filepath.Rel(root, path)
 				if err != nil || !filepath.IsLocal(name) || filepath.Clean(path) != path {
-					unreadable = true
+					// Images can install packages outside the checkout.
+					if !strings.Contains(filepath.ToSlash(path), "/node_modules/") {
+						unreadable = true
+					}
 					continue
 				}
-				keys = append(keys, kind+filepath.ToSlash(name))
+				key := kind + filepath.ToSlash(name)
+				if present, ok := d.present[path]; ok && present == (s.lookup(key) == "absent") {
+					unreadable = true // A test created or deleted it.
+				}
+				keys = append(keys, key)
 			}
 		}
 		for _, pattern := range d.Globs {
@@ -165,12 +188,17 @@ func (r *RunResult) FingerprintJestDependencies(root string) map[string]Fingerpr
 			}
 			keys = append(keys, "glob:"+name)
 		}
+		inputs := s.outsideInputs(d)
+		keys = uniqueInputs(append(keys, inputs.keys...))
 		values := s.values(keys)
 		unreadable = unreadable || len(values) != len(keys)
 		maps.Copy(values, globals)
 		out := FingerprintedReceipt{*d, values}
 		if unreadable {
-			out.reasons = uniqueInputs(slices.Concat(d.IncompleteReasons(), []string{"unreadable_dependency"}))
+			out.reasons = uniqueInputs(slices.Concat(out.IncompleteReasons(), []string{"unreadable_dependency"}))
+		}
+		if !inputs.complete {
+			out.reasons = uniqueInputs(slices.Concat(out.IncompleteReasons(), []string{"untracked_config"}))
 		}
 		receipts[d.Selector] = out
 	}
@@ -190,9 +218,12 @@ type jestRecord struct {
 	Version    int
 	TestRunner string `json:"test_runner"`
 	RecorderVersions
-	TestFile           string `json:"test_file"`
-	PartialRun         *bool  `json:"partial_run"`
+	TestFile   string `json:"test_file"`
+	PartialRun *bool  `json:"partial_run"`
+	jestProject
 	Files, Globs, Dirs []string
+	Missing            []string        // Files and Dirs that didn't exist when the test read them.
+	Modules            []string        // Local modules whose imports the recorder couldn't see.
 	IncompleteReason   json.RawMessage `json:"incomplete_reason"`
 	RecorderMS         float64         `json:"recorder_ms"`
 }
@@ -213,44 +244,23 @@ func jestRecordDir(cmd *exec.Cmd) string {
 	return dir
 }
 
-// Inline Jest configs can contain credentials and have no file to recheck.
-func jestConfigFile(args []string) (string, bool) {
-	for i, arg := range args {
-		flag, value, ok := strings.Cut(arg, "=")
-		if flag != "--config" && flag != "-c" {
-			continue
-		}
-		if !ok && i+1 < len(args) {
-			value = args[i+1]
-		}
-		if value == "" || strings.HasPrefix(strings.TrimSpace(value), "{") {
-			return "", false
-		}
-		file, err := filepath.Abs(value)
-		if err != nil {
-			return "", false
-		}
-		info, err := os.Stat(file)
-		if err != nil || !info.Mode().IsRegular() {
-			return "", false
-		}
-		return file, true
-	}
-	return "", true
-}
-
-func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, retry bool, reportPath string, args []string) {
+func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, retry bool, reportPath string, started time.Time) {
 	// An unreadable report leaves expected executions missing and incomplete.
 	report, _ := jest.ReadReport(reportPath)
+	// bktest can't remove a stale report behind a symlink.
+	if info, err := os.Stat(reportPath); err != nil || changeTime(reportPath, info).Before(started) {
+		report = jest.Report{}
+	}
 	if !retry {
 		r.Dependencies = make(map[string]*DependencyReceipt)
 	}
 	reported := make(map[string]int)
+	cwd, err := realWorkingDirectory()
+	if err != nil {
+		return
+	}
 	for _, selector := range runnerplugin.Paths(cases) {
-		path, err := filepath.Abs(selector)
-		if err != nil {
-			continue
-		}
+		path := filepath.Join(cwd, selector)
 		if !retry {
 			r.Dependencies[path] = &DependencyReceipt{Selector: selector}
 		}
@@ -271,6 +281,9 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 	for _, file := range report.TestResults {
 		path := filepath.Clean(file.FileName)
 		reported[path]++
+		if d := r.Dependencies[path]; d != nil && slices.ContainsFunc(file.AssertionResults, func(a jest.Example) bool { return a.Invocations > 1 }) {
+			d.FailedOnAnyAttempt = true // Jest's own retries report only the last attempt.
+		}
 		if file.Status != "failed" {
 			continue
 		}
@@ -304,16 +317,8 @@ func (r *RunResult) collectJestDependencies(dir string, cases []plan.TestCase, r
 		}
 	}
 	recorded, invalid := r.readJestRecords(dir)
-	config, resolved := jestConfigFile(args)
 	for path, d := range r.Dependencies {
 		count, expected := reported[path]
-		if expected {
-			if !resolved {
-				d.reasons = append(d.reasons, "unreadable_dependency")
-			} else if config != "" {
-				d.Files = append(d.Files, config)
-			}
-		}
 		if invalid || (expected && count == 0) || count != recorded[path] || report.NumRuntimeErrorTestSuites > runtimeErrors {
 			d.reasons = append(d.reasons, "no_record")
 		}
@@ -400,12 +405,12 @@ func (d *DependencyReceipt) merge(record jestRecord) {
 		d.reasons = append(d.reasons, reason)
 	}
 	if record.TestRunner != "jest" || record.PartialRun == nil || record.TestRunnerVersion == "" ||
-		record.RuntimeVersion == "" || record.RecorderVersion == "" || record.Dirs == nil || record.Globs == nil ||
+		record.RuntimeVersion == "" || record.RecorderVersion == "" || record.Dirs == nil || record.Globs == nil || record.Missing == nil || record.Projects == nil ||
 		!slices.Contains(record.Files, record.TestFile) || (d.RecorderVersion != "" && d.RecorderVersions != record.RecorderVersions) {
 		d.reasons = append(d.reasons, "no_record")
 		return
 	}
-	for _, inputs := range [][]string{record.Files, record.Dirs, record.Globs} {
+	for _, inputs := range [][]string{record.Files, record.Dirs, record.Globs, record.Modules} {
 		for _, path := range inputs {
 			if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 				d.reasons = append(d.reasons, "no_record")
@@ -419,4 +424,22 @@ func (d *DependencyReceipt) merge(record jestRecord) {
 	d.Files = append(d.Files, record.Files...)
 	d.Globs = append(d.Globs, record.Globs...)
 	d.Dirs = append(d.Dirs, record.Dirs...)
+	d.modules = uniqueInputs(append(d.modules, record.Modules...))
+	if !slices.ContainsFunc(d.projects, func(p jestProject) bool { return p.id() == record.id() }) {
+		d.projects = append(d.projects, record.jestProject)
+	}
+	if d.present == nil {
+		d.present = make(map[string]bool)
+	}
+	missing := make(map[string]bool, len(record.Missing))
+	for _, path := range record.Missing {
+		missing[path] = true
+	}
+	for _, path := range slices.Concat(record.Files, record.Dirs) {
+		present, seen := d.present[path]
+		if seen && present == missing[path] {
+			d.reasons = append(d.reasons, "unreadable_dependency")
+		}
+		d.present[path] = !missing[path]
+	}
 }

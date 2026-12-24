@@ -40,7 +40,7 @@ func TestFetchDependencyFingerprints(t *testing.T) {
 			Dirs: []string{web}, Globs: []string{filepath.ToSlash(web) + "/*.js"},
 		},
 	}}
-	recorded := result.FingerprintJestDependencies(root)["a.js"].Fingerprints
+	recorded := result.FingerprintJestDependencies(root, "")["a.js"].Fingerprints
 	for _, key := range []string{"file:packages/web/a.js", "dir:packages/web", "glob:packages/web/*.js", "runtime:node", "file:yarn.lock"} {
 		require.Contains(t, recorded, key)
 	}
@@ -57,14 +57,14 @@ func TestFetchDependencyFingerprints(t *testing.T) {
 	}))
 	defer server.Close()
 	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org", AccessToken: "token"})
-	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/")
+	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/", "")
 	require.NoError(t, err)
 	require.Equal(t, recorded, got)
 
 	require.NoError(t, os.WriteFile("a.js", []byte("changed"), 0600))
-	got, err = FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/")
+	got, err = FetchDependencyFingerprints(t.Context(), client, "suite", "flags + &", "packages/web/", "")
 	require.NoError(t, err)
-	assert.Equal(t, result.FingerprintJestDependencies(root)["a.js"].Fingerprints, got)
+	assert.Equal(t, result.FingerprintJestDependencies(root, "")["a.js"].Fingerprints, got)
 	assert.NotEqual(t, recorded["file:packages/web/a.js"], got["file:packages/web/a.js"])
 }
 
@@ -77,7 +77,7 @@ func TestFetchDependencyFingerprintsEmpty(t *testing.T) {
 	}))
 	defer server.Close()
 	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL, OrganizationSlug: "org"})
-	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "", "")
+	got, err := FetchDependencyFingerprints(t.Context(), client, "suite", "", "", "")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{}, got)
 }
@@ -257,6 +257,73 @@ func TestResultHistorySelection(t *testing.T) {
 	}
 }
 
+func TestMatrixJobsGetSeparatePlans(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"keys":["file:generated.js"]}`)
+	}))
+	defer server.Close()
+	client := api.NewClient(api.ClientConfig{ServerBaseURL: server.URL})
+	identifier := func(database string, change func(*config.Config)) string {
+		require.NoError(t, os.WriteFile("generated.js", []byte(database), 0o600))
+		cfg := getConfig()
+		cfg.BuildID, cfg.StepID, cfg.Identifier = "build", "step", "build/step"
+		cfg.SelectionStrategy, cfg.Parallelism = "result_history", 1
+		change(cfg)
+		dependencyPlanInputs(t.Context(), client, cfg)
+		return cfg.Identifier
+	}
+	same := func(*config.Config) {}
+	assert.Equal(t, identifier("mysql", same), identifier("mysql", same))
+	assert.NotEqual(t, identifier("mysql", same), identifier("postgres", same))
+	for name, shared := range map[string]func(*config.Config){
+		"parallel jobs":       func(cfg *config.Config) { cfg.Parallelism = 2 },
+		"dynamic parallelism": func(cfg *config.Config) { cfg.MaxParallelism = 2 },
+		"no selection":        func(cfg *config.Config) { cfg.SelectionStrategy = "" },
+		"custom identifier":   func(cfg *config.Config) { cfg.Identifier = "custom" },
+	} {
+		assert.Equal(t, identifier("mysql", shared), identifier("postgres", shared), name)
+	}
+}
+
+// An API token can't tell Test Engine that a plan's job uploads dependencies.
+func TestResultHistoryRunsEverythingWhenUploadingWithAPIToken(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("BUILDKITE_BUILD_CHECKOUT_PATH", root)
+	t.Setenv("BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "1")
+	t.Setenv("BUILDKITE_SOURCE", "webhook")
+	t.Setenv("BUILDKITE_PULL_REQUEST", "false")
+	t.Setenv("BUILDKITE_TAG", "")
+	require.NoError(t, os.WriteFile("files", []byte("a.js\n"), 0600))
+	for _, oidc := range []bool{true, false} {
+		var selections []json.RawMessage
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/dependency_map/keys") {
+				fmt.Fprint(w, `{"keys":["file:a.js"]}`)
+				return
+			}
+			var body map[string]json.RawMessage
+			if r.Method == "POST" && json.NewDecoder(r.Body).Decode(&body) == nil {
+				selections = append(selections, body["selection"])
+				fmt.Fprint(w, `{"parallelism":1,"tasks":{"0":{"tests":[{"path":"a.js"}]}}}`)
+				return
+			}
+			http.Error(w, "{}", http.StatusNotFound)
+		}))
+		cfg := getConfig()
+		cfg.ServerBaseURL, cfg.SelectionStrategy, cfg.CollectGitMetadata = server.URL, "result_history", new(false)
+		cfg.TestRunner, cfg.JobID, cfg.Branch, cfg.OIDC, cfg.AccessTokenIsOIDC = "jest", "job", "main", true, oidc
+		setPlanWriter(t, io.Discard)
+		require.NoError(t, Plan(t.Context(), cfg, "files", PlanOutputJSON, ""))
+		server.Close()
+		require.Len(t, selections, 1)
+		assert.Equal(t, oidc, selections[0] != nil, "OIDC access token: %v", oidc)
+	}
+}
+
 func TestRunJestDependencyUpload(t *testing.T) {
 	agent := filepath.Join(t.TempDir(), "buildkite-agent")
 	require.NoError(t, os.WriteFile(agent, []byte(`#!/bin/sh
@@ -282,13 +349,14 @@ const fs = require('fs'), path = require('path')
 const dir = process.env.BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR
 const retry = process.argv[2] === 'retry'
 const status = retry ? 'passed' : 'failed'
-const name = path.resolve('a.js')
+const name = path.resolve('a.js'), input = path.resolve(retry ? 'second' : 'first'), root = process.cwd()
 if (process.env.BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES === '1') {
   fs.mkdirSync(dir, {recursive: true})
   fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
     version: 1, test_runner: 'jest', test_runner_version: '30', recorder_version: '2',
     runtime_version: process.versions.node, test_file: name, partial_run: retry,
-    files: [name, path.resolve(retry ? 'second' : 'first')], dirs: [], globs: [],
+    config_id: require('crypto').createHash('sha1').update(root + __filename + '0').digest('hex').slice(0, 32),
+    root_dir: root, projects: [''], modules: [], files: [name, input], missing: [input], dirs: [], globs: [],
     incomplete_reason: retry ? 'child_process' : 'worker_thread'
   }))
 }

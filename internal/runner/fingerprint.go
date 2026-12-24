@@ -10,11 +10,15 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,12 +26,15 @@ import (
 	"github.com/buildkite/bktest/v3/internal/debug"
 )
 
+var jobInputs = []string{"runtime:node", "runtime:platform", "run:cwd", "run:command"}
+
 var globalEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // FingerprintDependencies evaluates repository-relative keys for a new build.
 // Missing answers must count as changed, never as matching an absent file.
-func FingerprintDependencies(root string, keys []string) map[string]string {
-	s := newSnapshot(root)
+// command is the configured test and retry commands.
+func FingerprintDependencies(root, command string, keys []string) map[string]string {
+	s := newSnapshot(root, command)
 	defer s.close()
 	return s.values(keys)
 }
@@ -47,21 +54,41 @@ func (s *snapshot) values(keys []string) map[string]string {
 
 // Cache each key, including failed lookups, across receipts in one build.
 type snapshot struct {
+	root      string
 	repo      *os.Root
+	command   string
+	started   time.Time // Set after a test run, when a later change hides what the tests read.
 	cache     map[string]string
+	realDirs  map[string]string
+	links     map[string]bool
 	globalEnv []string
 	globFS    *globFilesystem
 	globPaths func() ([]string, error)
+	sources   sources
 }
 
-func newSnapshot(root string) *snapshot {
+func newSnapshot(root, command string) *snapshot {
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	repo, _ := os.OpenRoot(root) // An unavailable checkout yields no answers.
 	globalEnv := strings.FieldsFunc(os.Getenv("BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV"), func(r rune) bool {
 		return r == ',' || unicode.IsSpace(r)
 	})
-	return &snapshot{
-		repo: repo, cache: make(map[string]string), globalEnv: globalEnv,
+	s := &snapshot{
+		root: root, repo: repo, command: command, globalEnv: globalEnv,
+		cache: make(map[string]string), realDirs: make(map[string]string), links: make(map[string]bool),
+		sources: sources{modules: make(map[string]importedFiles), projects: make(map[string]importedFiles)},
 	}
+	if repo != nil {
+		s.globFS = &globFilesystem{repo.FS(), make(map[string]globDirectory)}
+	}
+	s.globPaths = sync.OnceValues(func() ([]string, error) {
+		paths, err := s.walkGlob(zzglob.MustParse("**"), true)
+		slices.Sort(paths)
+		return paths, err
+	})
+	return s
 }
 
 func (s *snapshot) close() {
@@ -80,12 +107,28 @@ func (s *snapshot) lookup(key string) string {
 }
 
 func (s *snapshot) fingerprint(key string) string {
-	if key == "runtime:node" {
+	switch key {
+	case "runtime:node":
 		version, err := exec.Command("node", "-p", "process.versions.node").Output()
 		if err != nil {
 			return ""
 		}
 		return strings.TrimSpace(string(version))
+	case "runtime:platform":
+		return runtime.GOOS + "-" + runtime.GOARCH
+	case "run:cwd":
+		// Packages in one suite can have tests with the same relative path.
+		cwd, err := realWorkingDirectory()
+		if err != nil {
+			return ""
+		}
+		dir, err := filepath.Rel(s.root, cwd)
+		if err != nil {
+			return ""
+		}
+		return textID(filepath.ToSlash(dir))
+	case "run:command":
+		return textID(s.command)
 	}
 	kind, name, ok := strings.Cut(key, ":")
 	if kind == "env" && ok {
@@ -106,25 +149,11 @@ func (s *snapshot) fingerprint(key string) string {
 	}
 	switch kind {
 	case "file":
-		info, err := fs.Stat(s.repo.FS(), name)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "absent"
+		value, attributes := s.file(name)
+		if value == "" || attributes == "" {
+			return value
 		}
-		if err != nil {
-			return ""
-		}
-		if info.IsDir() {
-			return "directory"
-		}
-		if !info.Mode().IsRegular() {
-			return ""
-		}
-		file, err := s.repo.Open(name)
-		if err != nil {
-			return ""
-		}
-		defer file.Close()
-		return gitBlobID(file, info.Size())
+		return textID(value + attributes)
 	case "dir":
 		entries, err := fs.ReadDir(s.repo.FS(), name)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -133,10 +162,23 @@ func (s *snapshot) fingerprint(key string) string {
 		if err != nil {
 			return ""
 		}
+		if info, err := fs.Stat(s.repo.FS(), name); err != nil || s.changed(name, info) || s.linkChanged(name) {
+			return ""
+		}
 		// ReadDir sorts immediate entries by name.
 		var listing bytes.Buffer
 		for _, entry := range entries {
+			if strings.Contains(entry.Name(), "\n") {
+				return "" // It would look like two entries.
+			}
 			listing.WriteString(entry.Name())
+			// Tests can list entries with their types. No name contains a slash.
+			switch {
+			case entry.IsDir():
+				listing.WriteByte('/')
+			case entry.Type()&fs.ModeSymlink != 0:
+				listing.WriteString("/@")
+			}
 			listing.WriteByte('\n')
 		}
 		return gitBlobID(&listing, int64(listing.Len()))
@@ -160,6 +202,119 @@ func (s *snapshot) fingerprint(key string) string {
 	default:
 		return ""
 	}
+}
+
+// file returns a file's content ID, and what else a test can observe about it:
+// where its symlinks lead, and its owner's permissions.
+func (s *snapshot) file(name string) (value, attributes string) {
+	if real := s.realPath(name); real != name {
+		attributes = "\x00link:" + real
+	}
+	if target, err := s.repo.Readlink(name); err == nil && !filepath.IsAbs(target) {
+		attributes += "\x00target:" + target
+	}
+	info, err := fs.Stat(s.repo.FS(), name)
+	switch {
+	case s.linkChanged(name):
+		return "", ""
+	case errors.Is(err, fs.ErrNotExist):
+		if _, err := s.repo.Lstat(name); err != nil {
+			attributes = ""
+		}
+		return "absent", attributes
+	case err != nil:
+		return "", ""
+	case info.IsDir():
+		return "directory", attributes
+	case !info.Mode().IsRegular() || s.changed(name, info):
+		return "", ""
+	}
+	if owner := info.Mode() & 0o700; owner != 0o600 {
+		attributes += "\x00" + owner.String()
+	}
+	file, err := s.repo.Open(name)
+	if err != nil {
+		return "", ""
+	}
+	defer file.Close()
+	return gitBlobID(file, info.Size()), attributes
+}
+
+// changed reports whether name was written after the tests started, so its
+// current contents may not be what a test read.
+func (s *snapshot) changed(name string, info fs.FileInfo) bool {
+	return !s.started.IsZero() && changeTime(filepath.Join(s.root, name), info).After(s.started)
+}
+
+// linkChanged reports whether a symlink in name was written after the tests started.
+func (s *snapshot) linkChanged(name string) bool {
+	if s.started.IsZero() || name == "." {
+		return false
+	}
+	changed, ok := s.links[name]
+	if !ok {
+		info, err := s.repo.Lstat(name)
+		changed = s.linkChanged(path.Dir(name)) || err == nil && info.Mode()&fs.ModeSymlink != 0 && s.changed(name, info)
+		s.links[name] = changed
+	}
+	return changed
+}
+
+// realPath resolves the symlinks in a repository path. It returns the path
+// itself when it can't, or when the target is outside the checkout.
+func (s *snapshot) realPath(name string) string {
+	dir, base := path.Split(name)
+	real, ok := s.realDirs[dir]
+	if !ok {
+		real, _ = filepath.EvalSymlinks(filepath.Join(s.root, dir))
+		s.realDirs[dir] = real
+	}
+	if real == "" {
+		return name
+	}
+	target := filepath.Join(real, base)
+	if info, err := os.Lstat(target); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		if target, err = filepath.EvalSymlinks(target); err != nil {
+			return name
+		}
+	}
+	rel, err := filepath.Rel(s.root, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return name
+	}
+	return filepath.ToSlash(rel)
+}
+
+// workingDir returns the working directory's repository path.
+func (s *snapshot) workingDir() string {
+	if cwd, err := realWorkingDirectory(); err == nil {
+		if rel, err := filepath.Rel(s.root, cwd); err == nil && filepath.IsLocal(rel) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return "."
+}
+
+// parents returns a repository directory and its parents up to the checkout root.
+func parents(dir string) []string {
+	dirs := []string{dir}
+	for ; dir != "."; dirs = append(dirs, dir) {
+		dir = path.Dir(dir)
+	}
+	return dirs
+}
+
+// Jest reports real paths, but Go prefers $PWD, which can hold a symlink.
+func realWorkingDirectory() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(cwd)
+}
+
+func textID(text string) string {
+	return gitBlobID(strings.NewReader(text), int64(len(text)))
 }
 
 // Match git hash-object --stdin even for generated files and checkouts without Git.
@@ -205,14 +360,6 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 	if err != nil {
 		return "", nil
 	}
-	if s.globFS == nil {
-		s.globFS = &globFilesystem{s.repo.FS(), make(map[string]globDirectory)}
-		s.globPaths = sync.OnceValues(func() ([]string, error) {
-			paths, err := s.walkGlob(zzglob.MustParse("**"), true)
-			slices.Sort(paths)
-			return paths, err
-		})
-	}
 	const globSpecial = `*?[]{}\,`
 	folder, rest, recursive := strings.Cut(pattern, "/**/")
 	if suffix, ok := strings.CutPrefix(pattern, "**/"); ok {
@@ -255,8 +402,15 @@ func (s *snapshot) glob(pattern string) (string, []string) {
 	slices.Sort(matches)
 	matches = slices.Compact(matches)
 	var listing bytes.Buffer
-	for _, path := range matches {
-		listing.WriteString(path)
+	for _, match := range matches {
+		if strings.Contains(match, "\n") {
+			return "", nil
+		}
+		listing.WriteString(match)
+		// A module resolves its own imports from its real path.
+		if real := s.realPath(match); real != match {
+			listing.WriteString("\x00" + real)
+		}
 		listing.WriteByte('\n')
 	}
 	return gitBlobID(&listing, int64(listing.Len())), matches

@@ -3,6 +3,7 @@ package runner
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/buildkite/bktest/v3/internal/plan"
 )
@@ -26,6 +27,7 @@ const (
 type RunResult struct {
 	// Dependencies holds Jest receipts by absolute test path across local retries.
 	Dependencies map[string]*DependencyReceipt
+	jestStarted  time.Time
 
 	// tests is a map containing individual test results.
 	tests map[string]*TestResult
