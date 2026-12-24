@@ -290,13 +290,14 @@ const mode = process.env.JEST_REPORT_MODE
 const retry = process.argv[2] === 'retry'
 const status = retry ? 'passed' : 'failed'
 const name = path.resolve('a.js')
+const incomplete = mode === 'complete' || mode === 'hook error' ? null : retry ? 'child_process' : 'worker_thread'
 if (process.env.BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES === '1' && mode !== 'no record') {
   fs.mkdirSync(dir, {recursive: true})
   fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({
     version: 1, test_runner: 'jest', test_runner_version: '30', recorder_version: '2',
     runtime_version: process.versions.node, test_file: name, partial_run: retry,
     files: [name, path.resolve(retry ? 'second' : 'first')], dirs: [], globs: [],
-    incomplete_reason: retry ? 'child_process' : 'worker_thread'
+    incomplete_reason: incomplete
   }))
 }
 const testResults = [{name, status, assertionResults: [{title:'example', status}]}]
@@ -304,7 +305,7 @@ if (!retry) testResults.push({name:path.resolve('b.js'), status:'pending', asser
 if (mode === 'skipped') testResults[0] = {...testResults[1], name}
 if (mode === 'missing') testResults.length = 0
 if (mode === 'alias') testResults[0].name = path.join(process.env.JEST_REPORT_ROOT_ALIAS, 'a.js')
-fs.writeFileSync(process.argv[3], JSON.stringify({testResults}))
+fs.writeFileSync(process.argv[3], JSON.stringify({testResults, numRuntimeErrorTestSuites: mode === 'hook error' ? 1 : 0}))
 process.exitCode = retry || mode === 'skipped' ? 0 : 1
 `), 0600))
 	for _, tc := range []struct {
@@ -319,6 +320,9 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 		{"all skipped", 0, 0, "JEST_REPORT_MODE", "skipped", ""},
 		{"all unknown", 0, 0, "JEST_REPORT_MODE", "missing", ""},
 		{"no records", 0, 202, "JEST_REPORT_MODE", "no record", ""},
+		{"no records and upload rejected", 0, 403, "JEST_REPORT_MODE", "no record", ""},
+		{"records from a run with a hook error", 0, 202, "JEST_REPORT_MODE", "hook error", ""},
+		{"complete record and skipped file", 0, 202, "JEST_REPORT_MODE", "complete", ""},
 		{"report uses an aliased path", 0, 0, "JEST_REPORT_MODE", "alias", ""},
 		{"recording disabled", 0, 0, "BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES", "", ""},
 		{"non-default branch", 0, 202, "BUILDKITE_PIPELINE_DEFAULT_BRANCH", "trunk", ""},
@@ -394,9 +398,13 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 			const prefix = "Buildkite Test Engine Client: "
 			const success = prefix + "Uploaded dependencies for "
 			const skipped = prefix + "Skipping Jest dependency upload: "
-			const noMatch = prefix + "Warning: No Jest dependencies uploaded because no test file results matched the dependency map."
+			const noMatch = prefix + "Warning: No Jest dependencies uploaded because reported test files did not match planned files."
 			if tc.response == http.StatusAccepted {
-				assert.Contains(t, output, success+"2 test files (2 incomplete)\n")
+				incomplete := 2
+				if tc.value == "complete" {
+					incomplete = 1
+				}
+				assert.Contains(t, output, fmt.Sprintf("%s2 test files (%d incomplete)\n", success, incomplete))
 			} else {
 				assert.NotContains(t, output, success)
 			}
@@ -410,10 +418,16 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 			} else {
 				assert.NotContains(t, output, noMatch)
 			}
-			if tc.value == "no record" {
-				assert.Contains(t, output, prefix+"Warning: Missing dependency records for 1 of 1 Jest test files with results (no_record).")
+			const incompleteWarning = prefix + "Warning: Jest dependency recording was incomplete for "
+			if tc.value == "no record" || tc.value == "hook error" {
+				assert.Contains(t, output, incompleteWarning+"1 of 1 test files with results (no_record).")
 			} else {
-				assert.NotContains(t, output, prefix+"Warning: Missing dependency records")
+				assert.NotContains(t, output, incompleteWarning)
+			}
+			if tc.value == "no record" {
+				assert.Contains(t, output, "Check that Jest uses buildkite-test-collector/jest/runtime")
+			} else {
+				assert.NotContains(t, output, "Check that Jest uses buildkite-test-collector/jest/runtime")
 			}
 			assert.NotContains(t, output, "configure the Jest runtime explicitly for this command")
 			if tc.response >= 400 {
@@ -485,6 +499,9 @@ process.exitCode = retry || mode === 'skipped' ? 0 : 1
 				assert.Equal(t, "child_process,worker_thread", a["incomplete_reason"])
 			} else {
 				assert.Equal(t, "failed", a["result"])
+				if tc.value == "complete" {
+					assert.Empty(t, a["incomplete_reason"])
+				}
 			}
 		})
 	}

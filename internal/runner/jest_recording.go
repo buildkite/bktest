@@ -58,7 +58,7 @@ func configureJestRecording(cmd *exec.Cmd) {
 	check := exec.Command("node", checkArgs...)
 	check.Env = cmd.Env
 	if check.Run() != nil {
-		fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: install buildkite-test-collector 1.18.0 or newer to record Jest dependencies")
+		fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: install buildkite-test-collector 1.18.0 or newer (1.18.0-beta.1 also works) to record Jest dependencies")
 		return
 	}
 	cmd.Args = append(cmd.Args, "--runtime=buildkite-test-collector/jest/runtime")

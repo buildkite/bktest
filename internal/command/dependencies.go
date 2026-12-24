@@ -100,7 +100,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if !hasDependencyResult(result) {
 		stats := result.Statistics()
 		if stats.PassedOnFirstRun+stats.PassedOnRetry+stats.MutedPassed+stats.Failed+stats.MutedFailed > 0 {
-			fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: Warning: No Jest dependencies uploaded because no test file results matched the dependency map. Check that Jest and bktest use the same checkout paths.")
+			fmt.Fprintln(os.Stderr, "Buildkite Test Engine Client: Warning: No Jest dependencies uploaded because reported test files did not match planned files. Check for symlinks or different checkout paths.")
 		}
 		return nil
 	}
@@ -110,6 +110,28 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 		return err
 	}
 	receipts := result.FingerprintJestDependencies(root)
+	var incomplete, withResult, noRecord int
+	var sawRecord bool
+	for _, receipt := range receipts {
+		reasons := receipt.IncompleteReasons()
+		if len(reasons) > 0 {
+			incomplete++
+		}
+		sawRecord = sawRecord || receipt.RecorderVersion != ""
+		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
+			withResult++
+			if slices.Contains(reasons, "no_record") {
+				noRecord++
+			}
+		}
+	}
+	if withResult > 0 && noRecord*10 >= withResult*9 {
+		message := fmt.Sprintf("Jest dependency recording was incomplete for %d of %d test files with results (no_record).", noRecord, withResult)
+		if !sawRecord {
+			message += " Check that Jest uses buildkite-test-collector/jest/runtime from buildkite-test-collector 1.18.0 or newer (1.18.0-beta.1 also works)."
+		}
+		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: %s\n", message)
+	}
 	body, err := dependencyMap(receipts, prefix)
 	if err != nil {
 		return err
@@ -127,23 +149,7 @@ func uploadDependencies(ctx context.Context, client *api.Client, cfg *config.Con
 	if err := client.UploadDependencies(ctx, token, body); err != nil {
 		return err
 	}
-	var incomplete, withResult, noRecord int
-	for _, receipt := range receipts {
-		reasons := receipt.IncompleteReasons()
-		if len(reasons) > 0 {
-			incomplete++
-		}
-		if receipt.Result == runner.TestStatusPassed || receipt.Result == runner.TestStatusFailed {
-			withResult++
-			if slices.Contains(reasons, "no_record") {
-				noRecord++
-			}
-		}
-	}
 	fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Uploaded dependencies for %d test files (%d incomplete)\n", len(receipts), incomplete)
-	if withResult > 0 && noRecord*10 >= withResult*9 {
-		fmt.Fprintf(os.Stderr, "Buildkite Test Engine Client: Warning: Missing dependency records for %d of %d Jest test files with results (no_record). Check that Jest uses the runtime buildkite-test-collector/jest/runtime from buildkite-test-collector 1.18.0 or newer.\n", noRecord, withResult)
-	}
 	return nil
 }
 
