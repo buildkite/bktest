@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -450,7 +451,7 @@ func TestRun_GotestsumNativeRetryExitZero(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile("native-retry.jsonl", []byte(report), 0600))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"fallback":true,"tasks":{"0":{"node_number":0,"tests":[{"format":"selector","value":"example.com/hello"}]}}}`)
+		fmt.Fprint(w, `{"fallback":true,"parallelism":1,"tasks":{"0":{"node_number":0,"tests":[{"format":"selector","value":"example.com/hello"}]}}}`)
 	}))
 	defer server.Close()
 	cfg := &config.Config{
@@ -500,7 +501,7 @@ func TestRun_VitestRetryExitZeroWithRemainingFailures(t *testing.T) {
 				muted = `[{"scope":"suite","name":"fails","path":"multi.spec.js"}]`
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprintf(w, `{"fallback":true,"muted_tests":%s,"tasks":{"0":{"node_number":0,"tests":[{"path":"multi.spec.js","format":"file"}]}}}`, muted)
+				fmt.Fprintf(w, `{"fallback":true,"parallelism":1,"muted_tests":%s,"tasks":{"0":{"node_number":0,"tests":[{"path":"multi.spec.js","format":"file"}]}}}`, muted)
 			}))
 			defer server.Close()
 			cfg := &config.Config{
@@ -566,7 +567,7 @@ func TestRun_PlaywrightSkippedTests(t *testing.T) {
 	require.NoError(t, err)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"fallback":true,"tasks":{"0":{"node_number":0,"tests":[{"path":"serial.spec.js","format":"file"}]}}}`)
+		fmt.Fprint(w, `{"fallback":true,"parallelism":1,"tasks":{"0":{"node_number":0,"tests":[{"path":"serial.spec.js","format":"file"}]}}}`)
 	}))
 	defer server.Close()
 
@@ -997,6 +998,7 @@ func TestFetchOrCreateTestPlan(t *testing.T) {
 
 	// mock server to return a test plan
 	response := `{
+	"parallelism": 1,
 	"tasks": {
 		"0": {
 			"node_number": 0,
@@ -1034,6 +1036,7 @@ func TestFetchOrCreateTestPlan(t *testing.T) {
 
 	// we want the function to return the test plan fetched from the server
 	want := plan.TestPlan{
+		Parallelism: 1,
 		Tasks: map[string]*plan.Task{
 			"0": {
 				NodeNumber: 0,
@@ -1147,7 +1150,7 @@ func TestFetchOrCreateTestPlanPlanningSummary(t *testing.T) {
 func captureRequestBody(t *testing.T) (*httptest.Server, func() []byte) {
 	t.Helper()
 	var body []byte
-	response := `{"tasks": {"0": {"node_number": 0, "tests": [{"path": "apple", "format": "file"}]}}}`
+	response := `{"parallelism": 1, "tasks": {"0": {"node_number": 0, "tests": [{"path": "apple", "format": "file"}]}}}`
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.WriteHeader(http.StatusNotFound)
@@ -1256,6 +1259,7 @@ func (f *failingGitRunner) OutputWithStdin(ctx context.Context, stdin string, ar
 
 func TestFetchOrCreateTestPlan_CachedPlan(t *testing.T) {
 	cachedPlan := `{
+	"parallelism": 1,
 	"tasks": {
 		"0": {
 			"node_number": 0,
@@ -1270,6 +1274,7 @@ func TestFetchOrCreateTestPlan_CachedPlan(t *testing.T) {
 }`
 
 	newPlan := `{
+	"parallelism": 1,
 	"tasks": {
 		"0": {
 			"node_number": 0,
@@ -1310,6 +1315,7 @@ func TestFetchOrCreateTestPlan_CachedPlan(t *testing.T) {
 	testRunner := runner.NewRspec(runner.RunnerConfig{})
 
 	want := plan.TestPlan{
+		Parallelism: 1,
 		Tasks: map[string]*plan.Task{
 			"0": {
 				NodeNumber: 0,
@@ -1329,46 +1335,28 @@ func TestFetchOrCreateTestPlan_CachedPlan(t *testing.T) {
 }
 
 func TestFetchOrCreateTestPlan_PlanError(t *testing.T) {
-	files := []string{"apple", "banana", "cherry", "mango"}
-	TestRunner := runner.NewRspec(runner.RunnerConfig{})
+	responses := maps.Clone(invalidPlanResponses)
+	responses["empty-tasks"] = `{"tasks":{}}`
+	for name, response := range responses {
+		t.Run(name, func(t *testing.T) {
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, response)
+			}))
+			defer svr.Close()
 
-	// mock server to return an error plan
-	response := `{
-	"tasks": {}
-}`
-	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, response)
-	}))
-	defer svr.Close()
+			getStderr := captureStderr(t)
+			cfg := config.Config{Parallelism: 2, Identifier: "identifier", ServerBaseURL: svr.URL}
+			client := api.NewClient(api.ClientConfig{ServerBaseURL: svr.URL})
+			files := []string{"apple", "banana", "cherry", "mango"}
 
-	getStderr := captureStderr(t)
-
-	ctx := context.Background()
-	cfg := config.Config{
-		NodeIndex:     0,
-		Parallelism:   2,
-		Identifier:    "identifier",
-		Branch:        "tat-123/my-cool-feature",
-		ServerBaseURL: svr.URL,
+			got, raw, err := fetchOrCreateTestPlan(t.Context(), client, &cfg, files, runner.NewRspec(runner.RunnerConfig{}))
+			stderr := getStderr()
+			require.NoError(t, err)
+			assert.Nil(t, raw)
+			assert.Equal(t, plan.CreateFallbackPlan(files, 2), got)
+			assert.Contains(t, stderr, "Test Engine API failed to generate a plan")
+		})
 	}
-	apiClient := api.NewClient(api.ClientConfig{
-		ServerBaseURL: cfg.ServerBaseURL,
-	})
-
-	// we want the function to return a fallback plan
-	want := plan.CreateFallbackPlan(files, cfg.Parallelism)
-
-	got, raw, err := fetchOrCreateTestPlan(ctx, apiClient, &cfg, files, TestRunner)
-	if err != nil {
-		t.Errorf("fetchOrCreateTestPlan(ctx, %v, %v) error = %v", cfg, files, err)
-	}
-	assert.Nil(t, raw)
-	if diff := cmp.Diff(got, want); diff != "" {
-		t.Errorf("fetchOrCreateTestPlan(ctx, %v, %v) diff (-got +want):\n%s", cfg, files, diff)
-	}
-
-	stderr := getStderr()
-	assert.Contains(t, stderr, "Test Engine API failed to generate a plan")
 }
 
 // A selection that matched no tests also has empty tasks, but its selection
