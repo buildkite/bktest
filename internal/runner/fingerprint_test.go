@@ -85,6 +85,60 @@ func TestFingerprintRecursiveMockGlobs(t *testing.T) {
 	}
 }
 
+func TestFingerprintRepoMockIndex(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	const added = "a/__mocks__/pkg/index.ts"
+	for _, name := range []string{
+		"__mocks__/pkg.js", "__mocks__/pkg.test.js", "__mocks__/pkg/index.js",
+		"__mocks__/pkg.ts/child.js", "__mocks__/pkg/index.ts/child.js",
+		"a/__mocks__/__mocks__/pkg.test.ts", "a/__mocks__/[scope]/pkg.ts",
+		"a/__mocks__/é.ts", "a/__mocks__/one,two.ts", "node_modules/__mocks__/pkg.ts",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0755))
+		require.NoError(t, os.WriteFile(name, nil, 0644))
+	}
+
+	want := map[string]string{
+		"pkg":           "__mocks__/pkg.js\n__mocks__/pkg.test.js\n__mocks__/pkg/index.js\na/__mocks__/__mocks__/pkg.test.ts\n",
+		"pkg.test":      "__mocks__/pkg.test.js\na/__mocks__/__mocks__/pkg.test.ts\n",
+		"__mocks__/pkg": "a/__mocks__/__mocks__/pkg.test.ts\n",
+		`\[scope\]/pkg`: "a/__mocks__/[scope]/pkg.ts\n",
+		"[scope]/pkg":   "",
+		"p?g":           "__mocks__/pkg.js\n__mocks__/pkg.test.js\n__mocks__/pkg/index.js\na/__mocks__/__mocks__/pkg.test.ts\n",
+		"é":             "a/__mocks__/é.ts\n",
+		`one\,two`:      "a/__mocks__/one,two.ts\n",
+		"missing":       "",
+	}
+	verify := func() {
+		t.Helper()
+		var keys []string
+		for name := range want {
+			keys = append(keys, "glob:**/__mocks__/"+name+"{.*,/index.*}")
+			// The one-arm brace uses the general recursive glob path.
+			keys = append(keys, "glob:**/{__mocks__}/"+name+"{.*,/index.*}")
+		}
+		got := FingerprintDependencies(root, "", keys)
+		for name, listing := range want {
+			id := got["glob:**/__mocks__/"+name+"{.*,/index.*}"]
+			assert.Equal(t, textID(listing), id, name)
+			assert.Equal(t, got["glob:**/{__mocks__}/"+name+"{.*,/index.*}"], id, name)
+		}
+	}
+	verify()
+	require.NoError(t, os.MkdirAll(filepath.Dir(added), 0755))
+	require.NoError(t, os.WriteFile(added, nil, 0644))
+	for _, name := range []string{"pkg", "p?g"} {
+		want[name] += added + "\n"
+	}
+	verify()
+	require.NoError(t, os.Remove(added))
+	for _, name := range []string{"pkg", "p?g"} {
+		want[name] = want[name][:len(want[name])-len(added)-1]
+	}
+	verify()
+}
+
 func TestFingerprintGlobsWithUnreadableEntries(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
