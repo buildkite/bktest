@@ -299,8 +299,23 @@ func handlePlanError(cfg *config.Config, err error) error {
 }
 
 func invalidPlanStructure(p plan.TestPlan) bool {
+	if hasNullTask(p) {
+		return true
+	}
+	if p.Parallelism > 0 {
+		return false
+	}
 	for _, task := range p.Tasks {
-		if task == nil || (p.Parallelism <= 0 && len(task.Tests) > 0) {
+		if len(task.Tests) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNullTask(p plan.TestPlan) bool {
+	for _, task := range p.Tasks {
+		if task == nil {
 			return true
 		}
 	}

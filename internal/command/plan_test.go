@@ -645,13 +645,13 @@ called with testtemplate.yml
 	}
 }
 
-var invalidPlanResponses = map[string]string{
-	"null-task":           `{"identifier":"server-id","parallelism":2,"tasks":{"0":{"tests":[{"path":"apple"}]},"1":null}}`,
-	"missing-parallelism": `{"identifier":"server-id","tasks":{"0":{"tests":[{"path":"apple"}]}},"selection":{"applied":true,"strategy":"manual","selected_count":1}}`,
-}
+const planWithNullTask = `{"identifier":"server-id","parallelism":2,"tasks":{"0":{"tests":[{"path":"apple"}]},"1":null}}`
+const planWithoutParallelism = `{"identifier":"server-id","tasks":{"0":{"tests":[{"path":"apple"}]}},"selection":{"applied":true,"strategy":"manual","selected_count":1}}`
 
 func TestPlan_InvalidPlanStructure(t *testing.T) {
-	for name, response := range invalidPlanResponses {
+	for name, response := range map[string]string{
+		"null-task": planWithNullTask, "missing-parallelism": planWithoutParallelism,
+	} {
 		t.Run(name, func(t *testing.T) {
 			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/filter_tests") {

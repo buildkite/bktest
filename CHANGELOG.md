@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Fall back to the full suite when Test Engine returns an invalid plan. This prevents `bktest run` and `bktest plan` from crashing or leaving tests unrun.
+- Fall back to the full suite when a plan contains a null task. `bktest plan` also falls back when a plan assigns tests without specifying how many jobs to run.
 - Let idle `bktest pool run` jobs finish early when Test Scheduler says the pool no longer needs them.
 - Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs.
 - Fix stale test results when a test command exits without writing a new report.

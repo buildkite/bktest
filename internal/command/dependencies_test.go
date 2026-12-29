@@ -363,7 +363,7 @@ process.exitCode = retry || process.env.JEST_REPORT_MODE === 'skipped' ? 0 : 1
 			var uploads [][]byte
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/dependencies" {
-					fmt.Fprint(w, `{"fallback":true,"parallelism":1,"tasks":{"0":{"tests":[{"path":"a.js"},{"path":"b.js"}]}}}`)
+					fmt.Fprint(w, `{"fallback":true,"tasks":{"0":{"tests":[{"path":"a.js"},{"path":"b.js"}]}}}`)
 					return
 				}
 				assert.Equal(t, "POST", r.Method)
