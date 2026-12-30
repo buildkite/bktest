@@ -806,9 +806,7 @@ bktec run --selection-strategy random --selection-param sample_rate=0.25
 The sample is fixed per plan identifier, so every node in a step runs the same
 sample. If no tests are sampled, bktec runs nothing and the job passes.
 
-For Jest, [set up `result_history` selection](./docs/jest.md#skip-jest-files-that-already-passed)
-to skip files that passed before with the same recorded inputs. Keep running
-the full suite on your default branch.
+See [how to set up Jest result-history selection](./docs/jest.md#skip-jest-files-that-already-passed).
 
 #### Git metadata
 
