@@ -48,11 +48,11 @@ Older records don't include inputs added later, by an upgrade or a new shared fi
 
 ### Upload dependencies
 
-bktest uploads on Buildkite push and scheduled builds that use OIDC. It doesn't record or upload on local runs, pull requests, tags, or with `--no-oidc`.
+bktest attempts uploads on Buildkite webhook and scheduled builds that use OIDC. Test Engine accepts pull request uploads only if it can verify that the PR isn't from a fork. bktest doesn't record or upload on local runs, tag builds, or with `--no-oidc`.
 
-Your organization needs dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` only to your trusted `pipeline_slug` and `build_branch` values. Only the first matching statement applies, so put this one before broader ones and include the job's other scopes.
+All accepted uploads feed the suite's dependency map, which Test Engine uses to decide which tests can be skipped. Your organization needs dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the pipelines and branches you trust to record dependencies. Set `build_branch: { matches: "*" }` if you trust every branch on those pipelines. Only the first matching statement applies, so put the grant before broader statements and include the job's other scopes.
 
-Set the flag only on those branches, because Test Engine rejects uploads from others. For a policy that trusts `main` and `release`:
+Set the upload flag on jobs your policy allows. For a policy that trusts only `main` and `release`:
 
 ```yaml
 steps:
