@@ -23,6 +23,43 @@ export BUILDKITE_TEST_ENGINE_TEST_CMD="yarn test {{testExamples}} --json --testL
 > [!IMPORTANT]
 > Make sure to append `--json --testLocationInResults --outputFile {{resultPath}}` in your custom test command, as bktec requires this to read the test results for retries and verification purposes.
 
+## Skip Jest files that already passed
+
+```sh
+bktest run --selection-strategy result_history
+```
+
+`result_history` is experimental. Test Engine can skip a Jest file when a previous run passed with the same recorded inputs. It selects files with changed inputs, missing or incomplete records, or failures on the same inputs. If no files are selected, bktest runs nothing and doesn't report old passes as new results.
+
+Start by [uploading dependencies](#upload-dependencies) from full runs on your default branch. Once you have uploads, use the flag above or set `BUILDKITE_TEST_ENGINE_SELECTION_STRATEGY=result_history` on builds where you want selection, for example on pull requests. Those builds can use existing records without uploading dependencies themselves. Without usable fingerprints, bktest requests the full suite.
+
+### Check the plan log
+
+```text
+Selection summary
+  Applied strategy: result_history
+  Selected: 2 of 3 test selectors (66.7%)
+  Selection reasons:
+    1 dependency changed
+    1 not previously recorded
+  Estimated compute: unavailable
+```
+
+The plan log shows the requested strategy and, when Test Engine returns selection details, whether it applied, how many files it selected, and why. The compute estimate compares the time to run the selected files with the time to run all candidates, when enough timing data is available. The split summary shows how many files and jobs the plan uses.
+
+To plan in a separate job, use `bktest plan --selection-strategy result_history`. Use the same strategy for the plan and every run job that shares it, and use the same working folder and test and retry commands as the jobs that uploaded dependencies.
+
+### Run the full suite for one build
+
+```yaml
+env:
+  BUILDKITE_TEST_ENGINE_SELECTION_STRATEGY: ""
+```
+
+Clear the strategy for the whole build, including the plan step and all run jobs. If your commands pass `--selection-strategy result_history` directly, remove the flag as well. You can leave dependency uploads enabled to refresh the records.
+
+Keep running the full suite on your default branch. Run it when you change the container image or rely on different network responses: bktest doesn't track those inputs or environment variables you haven't [listed](#set-shared-inputs).
+
 ## Record dependencies
 
 > [!WARNING]
@@ -48,11 +85,20 @@ Older records don't include inputs added later, by an upgrade or a new shared fi
 
 ### Upload dependencies
 
-bktest attempts uploads on Buildkite webhook and scheduled builds that use OIDC. Test Engine accepts pull request uploads only if it can verify that the PR isn't from a fork. bktest doesn't record or upload on local runs, tag builds, or with `--no-oidc`.
+After [setting up bktest for your suite](../README.md#quickstart), open the suite's **Settings**. For a pipeline called `web-tests`, add a statement like this to the [OIDC policy](https://buildkite.com/docs/pipelines/configure/tests/test-collection/oidc):
 
-All accepted uploads feed the suite's dependency map, which Test Engine uses to decide which tests can be skipped. Your organization needs dependency uploads enabled. In the suite's OIDC policy, grant `write_test_dependencies` to the pipelines and branches you trust to record dependencies. Set `build_branch: { matches: "*" }` if you trust every branch on those pipelines. Only the first matching statement applies, so put the grant before broader statements and include the job's other scopes.
+```yaml
+- iss: https://agent.buildkite.com
+  claims:
+    organization_slug: your-org
+    pipeline_slug: web-tests
+    build_branch: { in: [main, release] }
+  scopes: [read_suites, read_test_plan, write_test_plan, write_uploads, write_test_dependencies]
+```
 
-Set the upload flag on jobs your policy allows. For a policy that trusts only `main` and `release`:
+Your organization needs dependency uploads enabled. Grant `write_test_dependencies` only to pipelines and branches you trust. Their uploads feed the records Test Engine uses to decide which files to skip. Put the grant before broader statements and keep any other scopes the job needs, because only the first matching statement applies. Dependency uploads require a Buildkite job OIDC token even if you normally use an API token.
+
+For that policy, set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1` only on `main` and `release`:
 
 ```yaml
 steps:
@@ -64,13 +110,15 @@ steps:
       bktest run
 ```
 
+bktest attempts uploads on Buildkite webhook and scheduled builds with job OIDC. Test Engine only accepts a pull request upload if the policy allows the job and it can verify that the pull request isn't from a fork. The example trusts `main` and `release` only, so a pull request from `feature/example` doesn't upload. bktest doesn't record or upload on local, manual, or tag builds, or with `--no-oidc`.
+
 After the last attempt, bktest uploads the path, fingerprints and result of each test file that passed or failed, in parts if needed. It retries when Test Engine is unavailable. If the upload still fails, bktest logs the reason and adds a warning annotation, and the job's result doesn't change. Recording doesn't change which tests run.
 
 Test Engine doesn't store test paths over 512 bytes, or a test file whose dependencies don't fit in one upload. bktest names those files in the log and uploads the rest.
 
 ### Set shared inputs
 
-`BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES` replaces the default shared files. Unset or blank keeps the defaults. To start from the defaults when running at the checkout root, copy this list:
+To add `fixtures/**` as a shared input when running at the checkout root, start with the default files and add the new glob:
 
 ```sh
 export BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES='package.json
@@ -84,16 +132,21 @@ babel.config.*
 **/.babelrc*
 **/.babelignore
 **/jest.config{,.*}.{js,ts,mjs,cjs,mts,cts,json}
-**/tsconfig*.json'
+**/tsconfig*.json
+fixtures/**'
 ```
 
-List one file or [glob](https://github.com/DrJosh9000/zzglob?tab=readme-ov-file#pattern-syntax) per line, relative to the checkout root. Spaces are part of the path. Use a glob such as `fixtures/**` to track a folder. Globs skip `.git` and `node_modules`. A missing file or a glob with no matches still counts, so bktest notices when one appears.
+A nonblank `BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_FILES` list replaces the default shared files. Leave it unset or blank to keep the defaults. List one file or [glob](https://github.com/DrJosh9000/zzglob?tab=readme-ov-file#pattern-syntax) per line, relative to the checkout root. Use a glob to track a folder. Globs skip `.git` and `node_modules`. A missing file or a glob with no matches still counts, so bktest notices when one appears.
 
 Keep the lockfiles. The collector doesn't record installed packages, so without them a package upgrade can let tests skip. When running from `packages/web`, also list `package.json`, the lockfiles and `babel.config.*` under `packages/web/` and `packages/`, because bktest doesn't search parent folders for listed files.
 
 Only recording reads the list. A separate `bktest plan` step checks the inputs each record has.
 
-If an environment variable such as `TZ` affects every test, list it in `BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV`, separating names with commas or spaces, such as `TZ,NODE_ENV`. Use the same list and values when planning. An unset variable differs from an empty one. **Don't list secrets.** bktest uploads hashes of the values, and a guessable value can be recovered from its hash.
+```sh
+export BUILDKITE_TEST_ENGINE_DEPENDENCY_GLOBAL_ENV=TZ,NODE_ENV
+```
+
+List the names of any environment variables that affect the tests, separated by commas or spaces. No environment variables are tracked by default. Use the same list on recording, plan, and run jobs, and make sure each plan job sees the same values as the jobs that will use that plan. An unset variable differs from an empty one. **Don't list secrets.** bktest uploads hashes of the values, and a guessable value can be recovered from its hash.
 
 ## Filter test files
 By default, bktec runs test files that match the `**/{__tests__/**/*,*.spec,*.test}.{ts,js,tsx,jsx}` pattern. You can customize this pattern using the `BUILDKITE_TEST_ENGINE_TEST_FILE_PATTERN` environment variable. For instance, to configure bktec to only run Jest test files inside the `src/components` directory, use:
