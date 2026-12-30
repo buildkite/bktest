@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Track `.browserslistrc` by default so changes to Babel's browser targets can rerun Jest tests.
 - Speed up Jest dependency fingerprinting on large checkouts without changing which tests run.
 - Fall back to the full suite when a plan contains a null task. `bktest plan` also falls back when a plan assigns tests without specifying how many jobs to run.
 - Let idle `bktest pool run` jobs finish early when Test Scheduler says the pool no longer needs them.

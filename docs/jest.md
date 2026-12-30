@@ -38,7 +38,7 @@ Each record lists the files, folders and globs the test loaded. It also covers:
 
 - the Node.js version, the working folder, and the test and retry commands
 - local modules named in Jest's config, such as the runtime, test environment, transforms and resolver
-- [shared files](#set-shared-inputs): by default, `jest.config.*`, `tsconfig*.json`, `.babelrc*` and `.babelignore` anywhere in the checkout, and `babel.config.*`, `package.json` and lockfiles in the working folder and its parents
+- [shared files](#set-shared-inputs): by default, `jest.config.*`, `tsconfig*.json`, `.babelrc*` and `.babelignore` anywhere in the checkout, and `.browserslistrc`, `babel.config.*`, `package.json` and lockfiles in the working folder and its parents up to the checkout root
 
 Records miss an environment set with `@jest-environment`, `jest.preset.js`, a `package.json` or `babel.config.*` outside the working folder and its parents, and files read outside Jest's sandbox. Run the full suite when those change, or add them as shared files.
 
@@ -80,6 +80,7 @@ yarn.lock
 pnpm-lock.yaml
 bun.lock
 bun.lockb
+.browserslistrc
 babel.config.*
 **/.babelrc*
 **/.babelignore
@@ -89,7 +90,7 @@ babel.config.*
 
 List one file or [glob](https://github.com/DrJosh9000/zzglob?tab=readme-ov-file#pattern-syntax) per line, relative to the checkout root. Spaces are part of the path. Use a glob such as `fixtures/**` to track a folder. Globs skip `.git` and `node_modules`. A missing file or a glob with no matches still counts, so bktest notices when one appears.
 
-Keep the lockfiles. The collector doesn't record installed packages, so without them a package upgrade can let tests skip. When running from `packages/web`, also list `package.json`, the lockfiles and `babel.config.*` under `packages/web/` and `packages/`, because bktest doesn't search parent folders for listed files.
+Keep the lockfiles. The collector doesn't record installed packages, so without them a package upgrade can let tests skip. When running from `packages/web`, also list `package.json`, the lockfiles, `.browserslistrc` and `babel.config.*` under `packages/web/` and `packages/`, because bktest doesn't search parent folders for listed files.
 
 Only recording reads the list. A separate `bktest plan` step checks the inputs each record has.
 
