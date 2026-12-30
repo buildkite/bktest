@@ -806,19 +806,7 @@ bktec run --selection-strategy random --selection-param sample_rate=0.25
 The sample is fixed per plan identifier, so every node in a step runs the same
 sample. If no tests are sampled, bktec runs nothing and the job passes.
 
-The experimental `result_history` strategy skips tests that passed before with
-the same inputs, using
-[uploaded Jest dependencies](./docs/jest.md#upload-dependencies). It can miss
-inputs bktest doesn't track, so keep running the full suite on your default
-branch. It works with `bktest run` and `bktest plan`:
-
-```sh
-bktest run --selection-strategy result_history
-```
-
-Without usable fingerprints, `bktest` requests the full suite. If Test Engine
-selects no tests, `bktest` runs nothing and doesn't report old passes as new
-results.
+See [how to set up Jest result-history selection](./docs/jest.md#skip-jest-files-that-already-passed).
 
 #### Git metadata
 
