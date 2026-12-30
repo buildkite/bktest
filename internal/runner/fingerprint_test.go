@@ -297,6 +297,23 @@ func TestFingerprintJestGlobals(t *testing.T) {
 	keys := slices.Collect(maps.Keys(before))
 	assert.Equal(t, before, FingerprintDependencies(root, "", keys))
 
+	t.Run("tracks Browserslist config from the working folder to the root", func(t *testing.T) {
+		for _, dir := range []string{".", "packages", "packages/[app]"} {
+			file := filepath.Join(dir, ".browserslistrc")
+			key := "file:" + filepath.ToSlash(file)
+			require.Equal(t, "absent", before[key])
+			file = filepath.Join(root, file)
+			require.NoError(t, os.WriteFile(file, []byte("defaults\n"), 0600))
+			added := FingerprintDependencies(root, "", keys)
+			require.NotEmpty(t, added[key])
+			assert.NotEqual(t, before[key], added[key])
+			assert.Equal(t, added, r.FingerprintJestDependencies(root, "")["b"].Fingerprints)
+			require.NoError(t, os.WriteFile(file, []byte("last 1 Chrome version\n"), 0600))
+			assert.NotEqual(t, added[key], FingerprintDependencies(root, "", keys)[key])
+			require.NoError(t, os.Remove(file))
+		}
+	})
+
 	t.Run("override replaces only shared file defaults", func(t *testing.T) {
 		t.Setenv(filesSetting, " \n\t ")
 		assert.Equal(t, before, r.FingerprintJestDependencies(root, "")["b"].Fingerprints)
