@@ -6,6 +6,7 @@ const path = require('path')
 const CI = require('../util/ci')
 const uploadTestResults = require('../util/uploadTestResults')
 const Paths = require('../util/paths')
+const reportFailure = require('../util/reportFailure')
 const { resolveSettings, credentialFor } = require('../util/otel/config')
 const { createSession } = require('../util/otel/session')
 const { warn, describeError } = require('../util/otel/warn')
@@ -219,6 +220,10 @@ class PlaywrightBuildkiteTestEngineReporter {
    * @param {TestResult} testResult
    */
   onTestEnd(test, testResult) {
+    if (!this._endedAttempts.has(testResult) && this.testEngineResult(testResult.status) === 'failed') {
+      // Playwright includes the project and file in titlePath.
+      reportFailure(test.titlePath().join(' '), null, testResult.status);
+    }
     if (!this._otelEnabled) {
       this._testResults.push(this.testEngineRecord(test, testResult));
       return;

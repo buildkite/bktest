@@ -3,6 +3,7 @@ package com.buildkite.test.collector.android
 import com.buildkite.test.collector.android.model.TestDetails
 import com.buildkite.test.collector.android.model.TestFailureExpanded
 import com.buildkite.test.collector.android.model.TestHistory
+import com.buildkite.test.collector.android.model.TestOutcome
 import com.buildkite.test.collector.android.tracer.TestObserver
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
@@ -10,7 +11,8 @@ import org.gradle.api.tasks.testing.TestResult
 
 internal class UnitTestListener(
     private val testUploader: TestDataUploader,
-    private val testObserver: TestObserver
+    private val testObserver: TestObserver,
+    private val reportFailures: Boolean = ProgramStatus.enabled()
 ) : TestListener {
     private val testCollection: MutableList<TestDetails> = mutableListOf()
 
@@ -82,6 +84,10 @@ internal class UnitTestListener(
         )
 
         testCollection.add(testDetails)
+        if (reportFailures && testDetails.result == TestOutcome.Failed) {
+            val reason = if (result.exception is AssertionError) "Assertion failed" else "Unit test failed"
+            ProgramStatus.report(listOfNotNull(test.className, test.displayName).joinToString("."), reason)
+        }
         testObserver.reset()
     }
 }

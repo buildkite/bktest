@@ -1,5 +1,32 @@
 # Changelog
 ## Unreleased
+- Track `.browserslistrc` by default so changes to Babel's browser targets can rerun Jest tests.
+- Speed up Jest dependency fingerprinting on large checkouts without changing which tests run.
+- Fall back to the full suite when a plan contains a null task. `bktest plan` also falls back when a plan assigns tests without specifying how many jobs to run.
+- Let idle `bktest pool run` jobs finish early when Test Scheduler says the pool no longer needs them.
+- Add experimental `--selection-strategy result_history` to `bktest run` and `bktest plan` to skip tests that previously passed with the same inputs.
+- Fix stale test results when a test command exits without writing a new report.
+- Upload [Jest dependencies](./docs/jest.md#upload-dependencies) to Test Engine, including from eligible pull request builds. The experimental `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES` is now `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES`.
+
+## 3.10.0 - 2026-12-17
+- Highlight failed tests instead of skipped tests in Buildkite job logs and keep failures from separate `bktest` runs in the same job distinct.
+- Add experimental [Jest dependency recording](./docs/jest.md#record-dependencies), disabled by default. `bktest run` combines local records across attempts, keeping the final outcome and whether any attempt failed; this does not enable dependency-based test selection.
+
+## 3.9.0 - 2026-12-15
+- Recover work from lost pool workers sooner by reducing the default lease lifetime from ten minutes to three. [Configure the lifetime](./docs/pool-run.md#choose-a-lease-lifetime) if workers need more time to recover from network interruptions.
+- Add `bktest pool run --runner-count` to run several pytest persistent runners in one job, such as one per CPU, each leasing its own tests. Pass the same `--runner-count` to `bktest pool plan` to size jobs for it. See [Use several CPUs in one job](./docs/pytest.md#use-several-cpus-in-one-job).
+- Run [Vitest files with Test Scheduler](./docs/vitest.md#run-tests-from-a-test-scheduler-pool), with local and pool retries.
+- Report whether `bktest` is working, done, or failed to [terminals that support program status](./README.md#terminal-status), with a short summary of failures. Set `BUILDKITE_PROGRAM_STATUS=false` to turn it off.
+
+## 3.8.1 - 2026-12-09
+- Fix Jest and Vitest local retries recording an extra skipped execution for every test that didn't run again, when bktest uploads results.
+
+## 3.8.0 - 2026-12-08
+- Raise the largest batch report a persistent runner can submit from 64 MiB to 128 MiB, and make it configurable with `--runner-max-result-mib`. A larger report now errors with its batch ID, size, and the limit, instead of a broken pipe.
+- Add an [opt-in Test Scheduler endpoint](./docs/pool-run.md#use-the-dedicated-test-scheduler-endpoint) without changing Test Engine URLs or authentication.
+- Rerun failed Test Scheduler tests in retried Buildkite jobs after the pool is consumed, recording the results on the original pool, so a passing retry turns the pool's result green. Requires Test Scheduler job retry support on the server; see [retries and results](./docs/pool-run.md#retries-and-results).
+
+## 3.7.0 - 2026-11-26
 - ⚠️ **BREAKING:** `bktec pool run` now requires a pool created once by `bktec pool plan`, instead of each worker creating the pool itself. Pass the pool to workers with `--pool-id` or `BUILDKITE_TEST_ENGINE_POOL_ID`, along with `BUILDKITE_TEST_ENGINE_POOL_FALLBACK`; see [Create the pool](./docs/pool-run.md#create-the-pool-with-bktec-pool-plan).
 - Add `apt install bktest` and `dnf install bktest` in the existing package registries. Existing `bktec` installs and upgrades continue to work.
 

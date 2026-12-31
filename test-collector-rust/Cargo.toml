@@ -12,9 +12,10 @@ license = "MIT"
 name = "buildkite-test-collector"
 readme = "README.md"
 repository = "https://github.com/buildkite/test-collector-rust"
-version = "0.1.5"
+version = "0.2.0"
 
 [dependencies]
+base64 = "0.23.1"
 http = "1.4.2"
 # Keep ureq's TLS stack patched for CVE-2026-111943 / RUSTSEC-2026-0381 / RUSTSEC-2026-0382,
 # including installations that resolve dependencies without Cargo.lock.

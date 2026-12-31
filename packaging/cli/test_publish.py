@@ -1,27 +1,97 @@
 import base64
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 import tempfile
 from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from promote_github import promote_latest
 import publish
-from publish_github import GitHubRelease
+import verify_stage
+from publish_github import GitHubRelease, release_notes
+from publish_native import publish_format
 from release_input import approved_input
-from stage import digest, stage
+from stage import digest, native_path, stage
 
 
 CANONICAL, LEGACY, ANNOTATED = '1' * 40, '2' * 40, '3' * 40
 REPOS = {'bktest': CANONICAL, 'test-engine-client': LEGACY}
 TOKEN = 'loopback-fixture-only'
+
+
+class NativePublicationTest(unittest.TestCase):
+    def test_both_architectures_index_together_and_verify_dependencies_before_metapackages(self):
+        assets = {native_path(name, '3.7.4', arch, 'deb'): SimpleNamespace(
+            path=Path(f'{name}-{arch}.deb'), sha256='known hash')
+            for name in ('bktec', 'bktest') for arch in ('amd64', 'arm64')}
+        stage = SimpleNamespace(version='3.7.4', assets=assets)
+        ready_at = {'bktec-amd64.deb': 0}
+        verified = set()
+        uploads = {}
+        tick = 0
+
+        def lookup(_, __, arch, ____, package, *args):
+            name = f'{package}-{arch}.deb'
+            if name not in ready_at or tick < ready_at[name]:
+                return False
+            verified.add(name)
+            return True
+
+        def upload(asset, *args):
+            name = asset.path.name
+            self.assertNotIn(name, ready_at)
+            if name.startswith('bktest'):
+                self.assertTrue({'bktec-amd64.deb', 'bktec-arm64.deb'} <= verified)
+            uploads[name] = tick
+            ready_at[name] = tick + (2 if 'arm64' in name else 1)
+
+        def sleep(_):
+            nonlocal tick
+            tick += 1
+
+        with patch('publish_native.read', return_value=b'fixture key'), redirect_stdout(io.StringIO()), \
+                patch('publish_native.subprocess.run'), patch('publish_native.time.sleep', side_effect=sleep), \
+                patch('publish_native.indexed', side_effect=lookup), patch('publish_native.upload', side_effect=upload):
+            publish_format(stage, 'deb')
+        self.assertEqual(uploads, {'bktec-arm64.deb': 0, 'bktest-amd64.deb': 2, 'bktest-arm64.deb': 2})
+        self.assertEqual(verified, {asset.path.name for asset in assets.values()})
+
+    def test_upload_poll_retries_unreadable_index_but_not_conflicts(self):
+        assets = {native_path(name, '3.7.4', arch, 'rpm'): SimpleNamespace(
+            path=Path(f'{name}-{arch}.rpm'), sha256='known hash')
+            for name in ('bktec', 'bktest') for arch in ('amd64', 'arm64')}
+        stage = SimpleNamespace(version='3.7.4', assets=assets)
+        unreadable = subprocess.CalledProcessError(2, 'gpgv')
+        conflict = ValueError('published package differs')
+        for results in ([False, unreadable, True], [False, unreadable, conflict]):
+            polls = iter(results)
+
+            def lookup(_, __, arch, ____, package, *args):
+                if (arch, package) != ('arm64', 'bktec'):
+                    return True
+                result = next(polls)
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+            with self.subTest(results=results), redirect_stdout(io.StringIO()), \
+                    patch('publish_native.read', return_value=b'fixture key'), \
+                    patch('publish_native.subprocess.run'), patch('publish_native.time.sleep'), \
+                    patch('publish_native.upload') as upload, patch('publish_native.indexed', side_effect=lookup):
+                if results[-1] is conflict:
+                    with self.assertRaisesRegex(ValueError, 'differs'):
+                        publish_format(stage, 'rpm')
+                else:
+                    publish_format(stage, 'rpm')
+                self.assertEqual([call.args[0].path.name for call in upload.call_args_list], ['bktec-arm64.rpm'])
 
 
 class ReleaseApi(BaseHTTPRequestHandler):
@@ -70,6 +140,8 @@ class ReleaseApi(BaseHTTPRequestHandler):
                 if query['page'] == ['1']:
                     return self.reply([{'tag_name': 'test-collector-js/v1.2.3'}], headers={'Link': '<page2>; rel="next"'})
                 return self.reply([release] if release else [])
+            if path == 'releases/latest':
+                return self.reply(fixture.latest[repo])
             if path == f'releases/{release_id}/assets' and release:
                 return self.reply(list(assets.values()))
             if path.startswith('releases/assets/') and self.headers.get('Accept') == 'application/octet-stream':
@@ -110,6 +182,10 @@ class ReleaseApi(BaseHTTPRequestHandler):
             return self.reply(assets[name], 201)
         if self.command == 'PATCH' and path == f'releases/{release_id}' and release:
             payload = json.loads(raw)
+            if payload == {'make_latest': 'true'} and not release['draft'] and not release['prerelease']:
+                fixture.writes.append((repo, 'promote', release_id))
+                fixture.latest[repo] = release
+                return self.reply(release)
             fixture.writes.append((repo, 'publish', payload))
             if payload != {'draft': False, 'make_latest': 'false'} or not release['draft']:
                 return self.reply({}, 422)
@@ -123,6 +199,16 @@ class ReleaseApi(BaseHTTPRequestHandler):
 class PublicationTest(unittest.TestCase):
     version = '3.999999.99'
     tag = 'v' + version
+    changelog = f'''# Changelog
+## Unreleased
+- Keep unreleased changes out of published notes.
+
+## {version} - 2026-12-08
+- A [new feature](./docs/new.md#example).
+
+## 3.999999.98 - 2026-12-07
+- Keep the previous release out too.
+'''
 
     @classmethod
     def setUpClass(cls):
@@ -154,6 +240,7 @@ class PublicationTest(unittest.TestCase):
 
     def setUp(self):
         self.releases = {}
+        self.latest = {repo: {'id': 1, 'tag_name': 'v3.999999.98'} for repo in REPOS}
         self.remote = {repo: {} for repo in REPOS}
         self.downloads = {}
         self.reads, self.writes = [], []
@@ -171,20 +258,45 @@ class PublicationTest(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
 
-    def run_driver(self, *, apply=False):
+    def run_driver(self, *, apply=False, promote=False):
         with publish.open_stage(self.archive, digest(self.archive), self.tag, CANONICAL) as release, redirect_stdout(io.StringIO()):
-            destinations = tuple(GitHubRelease(repo, LEGACY, TOKEN, api=self.origin, uploads=self.origin) for repo in REPOS)
-            publish.reconcile(release, destinations, apply=apply)
+            with patch('publish_github.subprocess.check_output', return_value=self.changelog):
+                notes = release_notes(release.version, release.source)
+            destinations = tuple(GitHubRelease(repo, LEGACY, TOKEN, notes, api=self.origin, uploads=self.origin)
+                                 for repo in REPOS)
+            if promote:
+                promote_latest(release, destinations)
+            else:
+                publish.reconcile(release, destinations, apply=apply)
 
-    def test_native_dry_run_selects_exact_metapackage(self):
-        script = Path(__file__).with_name('publish_native.py')
-        args = [sys.executable, '-B', str(script), str(self.archive), '--archive-sha256', digest(self.archive),
-                '--tag', self.tag, '--source', CANONICAL, '--format', 'rpm', '--arch', 'arm64']
-        for package in ('bktest', 'bktec'):
-            name = f'{package}_{self.version}_linux_arm64.rpm'
-            expected = digest(self.directory / 'packages' / 'rpm' / name)
-            self.assertEqual(subprocess.check_output([*args, '--package', package], text=True).strip(),
-                             f'{name} sha256:{expected}')
+    def test_promotes_both_repositories_without_rewriting_an_already_promoted_release(self):
+        self.run_driver(apply=True)
+        self.writes.clear()
+        self.run_driver(promote=True)
+        self.assertEqual({(repo, action) for repo, action, _ in self.writes},
+                         {(repo, 'promote') for repo in REPOS})
+        self.assertEqual(self.latest, self.releases)
+
+        self.latest['test-engine-client'] = {'id': 1, 'tag_name': 'v3.999999.98'}
+        self.writes.clear()
+        self.run_driver(promote=True)
+        self.assertEqual(self.writes, [('test-engine-client', 'promote', 20)])
+        self.assertEqual(self.latest, self.releases)
+
+    def test_does_not_promote_either_repository_if_legacy_is_incomplete_or_latest_is_newer(self):
+        self.run_driver(apply=True)
+        self.writes.clear()
+        self.releases['test-engine-client']['draft'] = True
+        with self.assertRaisesRegex(ValueError, 'test-engine-client: versioned release not complete'):
+            self.run_driver(promote=True)
+        self.assertEqual(self.writes, [])
+
+        self.releases['test-engine-client']['draft'] = False
+        for repo in REPOS:
+            with self.subTest(repo=repo), patch.dict(self.latest, {repo: {'id': 2, 'tag_name': 'v3.1000000.0'}}):
+                with self.assertRaisesRegex(ValueError, 'GitHub Latest is already newer'):
+                    self.run_driver(promote=True)
+                self.assertEqual(self.writes, [])
 
     def test_resume_draft_and_verify_exact_inventory_in_both_repositories(self):
         self.run_driver()
@@ -202,7 +314,13 @@ class PublicationTest(unittest.TestCase):
         self.writes.clear()
         self.run_driver(apply=True)
         self.assertFalse(self.releases['test-engine-client']['draft'])
+        expected_body = (
+            f'- A [new feature](https://github.com/buildkite/bktest/blob/{CANONICAL}/docs/new.md#example).\n\n'
+            f'### Build provenance\n\nbktest release stage SHA-256: {digest(self.archive)}\n'
+            f'Canonical source: {CANONICAL}\nLegacy source: {LEGACY}\n'
+        )
         for repo, count in [('bktest', 8), ('test-engine-client', 12)]:
+            self.assertEqual(self.releases[repo]['body'], expected_body)
             expected = {p.name: p.read_bytes() for p in (self.directory / 'github' / repo).iterdir()}
             expected['manifest.json'] = (self.directory / 'manifest.json').read_bytes()
             self.assertEqual(len(expected), count)
@@ -330,19 +448,31 @@ class PublicationTest(unittest.TestCase):
             self.run_driver(apply=True)
         self.assertEqual(set(self.releases), set(REPOS))
         self.assertTrue(all(release['prerelease'] and not release['draft'] for release in self.releases.values()))
+        for release in self.releases.values():
+            self.assertTrue(release['body'].startswith(
+                f'Release candidate. See the [changelog at this revision]('
+                f'https://github.com/buildkite/bktest/blob/{CANONICAL}/CHANGELOG.md).\n\n'))
         self.assertNotIn('releases/latest', [path for _, path in self.reads])
 
     def test_release_uses_only_the_current_builds_verified_receipt(self):
         build = 'b861d2bd-33f7-441c-9ced-89f205327ae8'
-        verifier = 'db6c4c93-3a8e-4f5a-a221-b02c21709ed5'
         stage_job = 'e871c4f2-b203-4cf7-b7a1-217c8317962a'
+        retry_job = 'db6c4c93-3a8e-4f5a-a221-b02c21709ed5'
         receipt_path = 'dist/cli-release-receipt.json'
 
         for tag in (self.tag, self.tag + '-rc.2'):
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as temp:
-                archive, _ = self.make_archive(Path(temp), tag[1:])
-                receipt = dict(build_id=build, tag=tag, source=CANONICAL,
-                               stage_job_id=stage_job, archive_sha256=digest(archive))
+                root = Path(temp)
+                fixture, _ = self.make_archive(root, tag[1:])
+                archive = root / 'dist/cli-release.tar'
+                archive.parent.mkdir()
+                fixture.rename(archive)
+                with (chdir(root), redirect_stdout(io.StringIO()),
+                      patch.dict('os.environ', {'BUILDKITE_TAG': tag, 'BUILDKITE_BUILD_ID': build,
+                                                'BUILDKITE_JOB_ID': stage_job}, clear=True),
+                      patch('verify_stage.subprocess.check_output', return_value=CANONICAL + '\n')):
+                    verify_stage.main()
+                receipt = json.loads((root / receipt_path).read_text())
                 retried = False
 
                 def search(command, *, text):
@@ -350,10 +480,10 @@ class PublicationTest(unittest.TestCase):
                         return CANONICAL + '\n'
                     self.assertEqual(command[:3], ['buildkite-agent', 'artifact', 'search'])
                     self.assertEqual(command[command.index('--build') + 1], build)
-                    self.assertEqual(command[command.index('--step') + 1], 'cli-stage-verify')
-                    matches = [f'{verifier} {receipt_path}']
+                    self.assertEqual(command[command.index('--step') + 1], 'cli-stage')
+                    matches = [f'{stage_job} {receipt_path}']
                     if retried and '--include-retried-jobs' in command:
-                        matches.append(f'{stage_job} {receipt_path}')
+                        matches.append(f'{retry_job} {receipt_path}')
                     return '\n'.join(matches)
 
                 def download(command, *, check):
@@ -363,7 +493,7 @@ class PublicationTest(unittest.TestCase):
                     path, destination = command[-2:]
                     output = Path(destination) / path
                     output.parent.mkdir(exist_ok=True)
-                    if (job, path) == (verifier, receipt_path):
+                    if (job, path) == (stage_job, receipt_path):
                         output.write_text(json.dumps(receipt))
                     else:
                         self.assertEqual((job, path), (stage_job, 'dist/cli-release.tar'))
@@ -376,12 +506,16 @@ class PublicationTest(unittest.TestCase):
                     with approved_input(stable=stable) as (path, _, sha, _, selected_tag, _, source):
                         with publish.open_stage(Path(path), sha, selected_tag, source) as release:
                             self.assertEqual(release.archive_sha256, digest(archive))
+                    receipt['stage_job_id'] = retry_job
+                    with self.assertRaisesRegex(ValueError, 'does not match this build'), approved_input(stable=stable):
+                        self.fail('accepted a receipt pointing to another job')
+                    receipt['stage_job_id'] = stage_job
                     receipt['build_id'] = 'ee64d297-b4d1-443a-a149-4a305f7c2dd2'
                     with self.assertRaisesRegex(ValueError, 'does not match this build'), approved_input(stable=stable):
                         self.fail('accepted a receipt from a different build')
                     retried = True
                     with self.assertRaisesRegex(ValueError, 'expected exactly one'), approved_input(stable=stable):
-                        self.fail('selected a receipt after a verifier retry')
+                        self.fail('selected a receipt after a staging retry')
 
 
 if __name__ == '__main__':

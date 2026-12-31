@@ -5,6 +5,7 @@ const { exec, execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const captureUploadHeaders = require('./support/captureUploadHeaders');
 const { startOtlpServer } = require('./support/otlpServer');
 
 const TIMEOUT = 20000;
@@ -20,33 +21,27 @@ const runPlaywright = (args, env) => {
   })
 }
 
-const expectOutputToHaveToken = (stdout, expectation) => {
-  const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-  const headers = JSON.parse(jsonMatch[1])["headers"]
-
-  expect(headers).toHaveProperty("Authorization", `Token token="${expectation}"`)
-}
-
 describe('examples/playwright', () => {
   const env = {
     ...process.env,
     BUILDKITE_ANALYTICS_TOKEN: "xyz",
     BUILDKITE_ANALYTICS_DEBUG_ENABLED: "true"
   }
+  const headers = captureUploadHeaders(env)
 
   describe('when token is defined through reporter options', () => {
     test('it uses the correct token', async () => {
-      const stdout = await runPlaywright(["--config", "token.config.js"], { ...env, BUILDKITE_ANALYTICS_PLAYWRIGHT_TOKEN: 'abc' })
+      await runPlaywright(["--config", "token.config.js"], { ...env, BUILDKITE_ANALYTICS_PLAYWRIGHT_TOKEN: 'abc' })
 
-      expectOutputToHaveToken(stdout, 'abc')
+      expect(headers[0]).toHaveProperty('authorization', 'Token token="abc"')
     }, TIMEOUT)
   });
 
   describe('when token is defined through BUILDKITE_ANALYTICS_TOKEN', () => {
     test('it uses the correct token', async () => {
-      const stdout = await runPlaywright([], env)
+      await runPlaywright([], env)
 
-      expectOutputToHaveToken(stdout, 'xyz')
+      expect(headers[0]).toHaveProperty('authorization', 'Token token="xyz"')
     }, TIMEOUT)
   });
 
@@ -501,9 +496,14 @@ describe('examples/playwright in OTel mode', () => {
 
   test.each(['', 'packages/web'])('exports all attempts with JSON identity parity (prefix %j)', async prefix => {
     server = await startOtlpServer({ respond: index => index === 0 ? 503 : 200 });
-    const env = { BUILDKITE_ANALYTICS_LOCATION_PREFIX: prefix };
+    const env = { BUILDKITE_ANALYTICS_LOCATION_PREFIX: prefix, BUILDKITE_PROGRAM_STATUS: 'true' };
     const result = await run([], env);
     expect(result.code).toBe(1);
+    const failures = result.stderr.split('\n').filter(line => line.includes('\x1b]7501;'));
+    expect(failures).toHaveLength(6);
+    expect(failures.filter(line => line.includes('passes on retry'))).toHaveLength(1);
+    expect(failures.some(line => line.includes('expected failure'))).toBe(true);
+    expect(failures.find(line => line.includes('times out'))).toContain(`msg=${Buffer.from('Test timed out').toString('base64')}`);
     expect(result.stdout).not.toMatch(/Test Engine Sending:/);
     expect(result.stderr).not.toMatch(/\[buildkite-test-collector\]|Error in reporter/);
 

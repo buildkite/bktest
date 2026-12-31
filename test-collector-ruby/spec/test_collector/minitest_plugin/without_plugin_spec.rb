@@ -1,11 +1,16 @@
 # frozen_string_literal: true
 
-require "minitest"
+require "open3"
 
-RSpec.describe "don’t break minitest when the plugin isn’t loaded" do
-  describe "running minitest" do
-    it "should not raise an error" do
-      expect { Minitest.run }.not_to raise_error
-    end
+RSpec.describe "Minitest without collector configuration" do
+  it "runs even when the collector plugin is loaded" do
+    script = <<~'RUBY'
+      require "minitest"
+      Minitest.load :buildkite_collector if Minitest.respond_to?(:load)
+      exit Minitest.run
+    RUBY
+
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-Ilib", "-e", script)
+    expect(status).to be_success, "#{stdout}\n#{stderr}"
   end
 end

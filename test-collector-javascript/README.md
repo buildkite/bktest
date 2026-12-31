@@ -24,7 +24,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Jest
 
-    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest#readme).
+    See a [working Jest example](https://github.com/buildkite/bktest-examples/tree/main/jest-collector#readme).
 
     Update your [Jest configuration](https://jestjs.io/docs/configuration):<br>
 
@@ -40,6 +40,10 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
     // Enable column + line capture for Test Engine
     testLocationInResults: true
     ```
+
+    Dependency recording is experimental. The record format may change. It doesn't enable dependency-based test selection.
+
+    To [record and upload dependencies](https://github.com/buildkite/bktest/blob/main/docs/jest.md#record-dependencies) with Jest 29 or 30, use `bktest run` with bktest 3.11.0 or later and set `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1`. bktest supplies the runtime by default. If bktest runs Jest through a wrapper such as `yarn test`, set `runtime: 'buildkite-test-collector/jest/runtime'`.
 
     Prefer `BUILDKITE_ANALYTICS_TOKEN`: `jest --showConfig` and config-dumping reporters can print reporter options.
 
@@ -60,7 +64,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Vitest
 
-    See a working example for [Vitest 5](https://github.com/buildkite/bktest-examples/tree/main/vitest#readme) or [Vitest 4](https://github.com/buildkite/bktest-examples/tree/main/vitest-4#readme).
+    See a [working Vitest example](https://github.com/buildkite/bktest-examples/tree/main/vitest-collector#readme).
 
     Supports Vitest 1–5. Vitest 5 requires Node.js 22.12+; the reporter
     configuration below is unchanged when upgrading from Vitest 4.
@@ -164,7 +168,7 @@ Official [Buildkite Test Engine](https://buildkite.com/platform/test-engine) col
 
     ### Playwright
 
-    See a [working Playwright example](https://github.com/buildkite/bktest-examples/tree/main/playwright#readme).
+    See a [working Playwright example](https://github.com/buildkite/bktest-examples/tree/main/playwright-collector#readme).
 
     Update your [Playwright configuration](https://playwright.dev/docs/test-configuration):<br>
 

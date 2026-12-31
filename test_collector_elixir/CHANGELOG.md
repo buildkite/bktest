@@ -5,6 +5,15 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## Unreleased
+
+* Log the HTTP status when Test Engine rejects an upload. Previously, the collector silently discarded rejected results.
+
+## v0.4.0 (2026-12-17)
+
+* ⚠️ **BREAKING:** Upgrade to Elixir 1.16 or later before installing this release.
+* Add a separate log marker for each failed ExUnit test. In supported job logs, these markers take precedence over the bktest command summary.
+
 ## [v0.3.2](https://github.com/buildkite/text_collector_elixir/compare/v0.3.1...v0.3.2) (2025-09-23)
 
 

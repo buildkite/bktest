@@ -1,24 +1,22 @@
-# AGENTS.md — test-collector-android
+# test-collector-android
 
-Android test collector for [Buildkite Test Engine](https://buildkite.com/docs/test-engine/test-collection/android-collectors). Collects test results and uploads them to the Test Analytics API.
+The Android collector, published to Maven Central as three modules in `collector/`:
 
-## Build & Test (requires JDK 17)
-- **Build all**: `./gradlew build`
-- **Unit tests**: `./gradlew :collector:test-data-uploader:test`
-- **Single test**: `./gradlew :collector:test-data-uploader:test --tests "com.buildkite.test.collector.android.models.RunEnvironmentTest"`
-- **Lint**: `support/scripts/lint` (auto-fix: `support/scripts/lint -F`)
-- **Publish locally**: `./gradlew publishToMavenLocal`
+- `test-data-uploader`: a Kotlin/JVM library with the models (`TestData`, `RunEnvironment`), the Retrofit and OkHttp upload client, and tracing (`TestObserver`). The other two modules depend on it.
+- `unit-test-collector`: a Gradle plugin (`UnitTestCollectorPlugin`) that collects unit test results through Gradle's test listener API.
+- `instrumented-test-collector`: an Android library with a JUnit `RunListener` (`InstrumentedTestCollector`) for on-device tests.
 
-## Architecture
-Three modules under `collector/`:
-- **test-data-uploader** — Pure Kotlin/JVM library: models (`TestData`, `RunEnvironment`), network layer (Retrofit/OkHttp → Buildkite Test Analytics API), tracing (`TestObserver`). This is the shared core.
-- **unit-test-collector** — Gradle plugin (`UnitTestCollectorPlugin`) that hooks into Gradle's test listener API to collect unit test results. Depends on test-data-uploader.
-- **instrumented-test-collector** — Android library providing a JUnit `RunListener` (`InstrumentedTestCollector`) for on-device instrumented tests. Depends on test-data-uploader.
-- **example/** — Sample Android app for manual testing.
+`example/` is a sample app for testing the instrumented collector on a device by hand.
 
-## Code Style & Conventions
-- Kotlin with `kotlin.code.style=official`. Package: `com.buildkite.test.collector.android`.
-- Java 17 target for JVM modules; Java 8 target for the Android library module.
-- Detekt for static analysis (config: `support/vendor/detekt/detekt.yml`).
-- When bumping version, update both `gradle.properties` `VERSION_NAME` and `RunEnvironment.VERSION_NAME`.
-- Environment variable for API token: `BUILDKITE_ANALYTICS_TOKEN`. Debug mode: `BUILDKITE_ANALYTICS_DEBUG_ENABLED=true`.
+## Build and test
+
+Run these from this directory with JDK 17 and Android SDK 34.
+
+- Run CI's checks with `support/scripts/lint` (detekt), then `support/scripts/sdk-unit-tests`. Gradle's daemon sometimes crashes in containers; rerun once before investigating.
+- Run one module or test, such as `./gradlew :collector:test-data-uploader:test --tests "com.buildkite.test.collector.android.models.RunEnvironmentTest"`.
+- Format with `support/scripts/lint -F`.
+
+## Rules
+
+- When bumping the version, update `VERSION_NAME` in `gradle.properties`, which keeps its `-SNAPSHOT` suffix, and `RunEnvironment.VERSION_NAME`, which doesn't. The release pipeline checks that they match the tag.
+- The Android library module targets Java 8 and the JVM modules target Java 17, so keep `instrumented-test-collector` code Java 8 compatible.

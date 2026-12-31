@@ -9,19 +9,7 @@ Engine maintainer to complete the release.
 ## CLI releases
 
 Plain `v3.x.y` and `v3.x.y-rc.N` tags are reserved for the CLI; collectors use
-the prefixed tags below. The [`bktest-release` pipeline](https://buildkite.com/buildkite/bktest-release)
-stages and verifies one build of the reviewed canonical commit, distributed
-under both executable names. The legacy release pipeline is archived; do not
-unblock or retry its historical publisher jobs.
-
-With `CLI_RELEASE_GITHUB_ENABLED=true` on `bktest-release`, a `v3.x.y-rc.N`
-tag push starts the GitHub-only release candidate workflow. After the release
-approval and the reviewed legacy sync PR, it tags the legacy Go module and
-publishes both GitHub prereleases from the retained build. A plain `v3.x.y`
-tag starts the stable workflow, with separate approvals for publishing and
-promotion. No registry, Homebrew, or Latest pointer moves on an RC.
-Treat both tags and all published versions as immutable. Follow the
-[CLI release runbook](docs/cli-release-rehearsal.md) for approvals and recovery.
+the prefixed tags below. Follow the [CLI release guide](docs/cli-release.md).
 
 ## Shared release contract
 
@@ -44,6 +32,8 @@ Treat both tags and all published versions as immutable. Follow the
 5. Verify the version on its package registry, then create a
    [GitHub release](https://github.com/buildkite/bktest/releases/new) from the
    existing prefixed tag. Include a short summary and a link to the package.
+   Leave **Set as the latest release** unchecked. GitHub Latest is reserved
+   for the stable CLI.
 
 Treat pushed release tags and published package versions as immutable. Never
 put registry credentials in this repository or in release notes.

@@ -11,7 +11,7 @@ The official Python adapter for [Buildkite Test Engine](https://buildkite.com/pl
 
 ## 👉 Installing
 
-See a [working pytest example](https://github.com/buildkite/bktest-examples/tree/main/pytest#readme).
+See a [working pytest example](https://github.com/buildkite/bktest-examples/tree/main/pytest-collector#readme).
 
 1. [Create a test suite](https://buildkite.com/docs/test-engine), and copy the API token that it gives you.
 
@@ -99,7 +99,7 @@ pytest --tag-filters "color:blue"
 ## 🔁 Running batches with `bktec pool exec`
 
 The package includes `buildkite-pytest`, a persistent runner for
-[`bktec pool exec`](https://github.com/buildkite/test-engine-client). It
+[`bktec pool exec`](https://github.com/buildkite/bktest). It
 starts pytest once and runs every batch bktec assigns in the same pytest
 process. Each test file is imported and collected the first time a batch needs
 it, and session-scoped fixtures are set up once per job. Module- and
@@ -115,8 +115,11 @@ BUILDKITE_TEST_ENGINE_TEST_RUNNER=pytest bktec pool exec -- buildkite-pytest [py
 
 bktec chooses which tests run and retries failures, so `buildkite-pytest`
 rejects test arguments and options that select, retry or stop tests, such as
-`-k`, `-m`, `-x`, `--maxfail`, `--lf`, `--sw`, `-n` (pytest-xdist),
-`--reruns` (pytest-rerunfailures), `--json` and `--tag-filters`. Run it from
+`-k`, `-m`, `-x`, `--maxfail`, `--lf`, `--sw`, `--reruns`
+(pytest-rerunfailures), `--json` and `--tag-filters`. It also rejects
+pytest-xdist's `-n`, `--dist` and `--tx`; to use several CPUs, run
+`bktest pool run --runner-count N`, which starts one `buildkite-pytest` per
+runner. Run it from
 pytest's rootdir. Each batch's test executions are uploaded to Test Engine
 using `BUILDKITE_ANALYTICS_TOKEN`.
 
@@ -157,7 +160,7 @@ See a [working pytest OpenTelemetry example](https://github.com/buildkite/bktest
 The collector can send each test to Test Engine as an OpenTelemetry `test.execution` span over OTLP instead of the JSON upload, with your tests' own OpenTelemetry spans nested under it. Install the optional dependencies and switch it on:
 
 ```sh
-pip install "buildkite-test-collector[otel]==1.10.0"
+pip install "buildkite-test-collector[otel]==1.11.0"
 BUILDKITE_ANALYTICS_OTEL_ENABLED=true pytest
 ```
 

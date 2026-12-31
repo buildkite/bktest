@@ -10,7 +10,7 @@ test('runs the selected Mocha version', () => {
   expect(version).toBe(process.env.EXPECTED_MOCHA_VERSION || version)
 })
 
-test('uploads passed, failed and pending results through mocha-multi-reporters', async () => {
+test.each(['0', 'true'])('uploads results through mocha-multi-reporters with program status %s', async status => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'collector-mocha-'))
   const uploads = []
   const server = http.createServer((request, response) => {
@@ -41,10 +41,12 @@ test('uploads passed, failed and pending results through mocha-multi-reporters',
         require.resolve('mocha/bin/mocha.js'), path.join(directory, 'test.cjs'),
         '--reporter', require.resolve('mocha-multi-reporters'),
         '--reporter-options', `configFile=${path.join(directory, 'reporters.json')}`,
+        '--retries', '1',
         '--exit',
       ], {
         env: {
           ...process.env,
+          BUILDKITE_PROGRAM_STATUS: status,
           BUILDKITE_ANALYTICS_TOKEN: 'dummy-token',
           BUILDKITE_ANALYTICS_DEBUG_ENABLED: 'false',
           BUILDKITE_ANALYTICS_BASE_URL: `http://127.0.0.1:${server.address().port}/uploads`,
@@ -54,7 +56,11 @@ test('uploads passed, failed and pending results through mocha-multi-reporters',
       }, (error, stdout, stderr) => resolve({ error, stdout, stderr }))
     })
 
-    expect(stderr).toBe('')
+    if (status === '0') expect(stderr).toBe('')
+    else {
+      expect(stderr.match(/\x1b\]7501;/g)).toHaveLength(2)
+      expect(stderr.match(/outcomes fails/g)).toHaveLength(2)
+    }
     expect(error).toMatchObject({ code: 1 })
     expect(uploads).toHaveLength(1)
     expect(uploads[0].run_env.test_runner).toBe('mocha')

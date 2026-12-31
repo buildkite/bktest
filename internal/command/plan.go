@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,8 @@ const (
 	PlanOutputPlanOut
 )
 
+const resultHistoryStrategy = "result_history"
+
 var planWriter io.Writer = os.Stdout
 
 var (
@@ -37,11 +40,9 @@ var (
 func Plan(ctx context.Context, cfg *config.Config, testFileList string, outputFormat PlanOutput, template string) error {
 	printPlanningRequest(os.Stderr, cfg)
 
-	autoCollectGitMetadata(ctx, cfg, newGitRunner())
-
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
-		return fmt.Errorf("unsupported value for BUILDKITE_TEST_ENGINE_TEST_RUNNER: %w", err)
+		return err
 	}
 
 	testTargets, err := getTestTargets(cfg, testRunner, testFileList)
@@ -65,7 +66,7 @@ func Plan(ctx context.Context, cfg *config.Config, testFileList string, outputFo
 
 	testPlan, err := createTestPlan(ctx, cfg, testTargets, apiClient, testRunner)
 	if err != nil {
-		if handledErr := handleError(err); handledErr != nil {
+		if handledErr := handlePlanError(cfg, err); handledErr != nil {
 			return handledErr
 		}
 	}
@@ -147,12 +148,12 @@ func planOut(ctx context.Context, cfg *config.Config, testTargets []string, apiC
 	}
 	defer closeOut()
 
-	testPlan, raw, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner)
+	testPlan, raw, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner, dependencyPlanInputs(ctx, apiClient, cfg))
 	if err != nil {
 		// Fatal errors (auth, forbidden, bad request) are returned; soft
 		// errors (timeout, billing, disabled, not found) fall through to a
 		// locally-computed fallback since the server returned nothing.
-		if handledErr := handleError(err); handledErr != nil {
+		if handledErr := handlePlanError(cfg, err); handledErr != nil {
 			return handledErr
 		}
 		return emitLocalFallback(out, cfg)
@@ -163,7 +164,11 @@ func planOut(ctx context.Context, cfg *config.Config, testTargets []string, apiC
 	// server's actual response. We warn on stderr, but not via warnErrorPlan:
 	// that appends a "falling back to non-intelligent splitting" notice, which
 	// is untrue here since we emit the server's plan rather than a fallback.
-	if len(testPlan.Tasks) == 0 && !testPlan.SelectedNothing() {
+	if invalidPlanStructure(testPlan) {
+		fmt.Fprintln(os.Stderr, "⚠️ The Test Engine API returned an invalid plan.")
+		return writeIndentedJSON(out, raw)
+	}
+	if emptyPlan(cfg, testPlan) {
 		fmt.Fprintln(os.Stderr, "⚠️ The Test Engine API returned an empty plan.")
 	}
 
@@ -260,30 +265,89 @@ func makeFallbackPlan(cfg *config.Config) plan.TestPlan {
 }
 
 // requestTestPlan builds the request parameters and asks the server for a plan,
-// returning the decoded plan and the raw JSON response. It applies no fallback:
-// callers decide how to handle an error or an empty (error) plan.
-func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner) (plan.TestPlan, json.RawMessage, error) {
+// returning the decoded plan and the raw JSON response.
+func requestTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner, inputs func() *api.DependencyMapParams) (plan.TestPlan, json.RawMessage, error) {
+	autoCollectGitMetadata(ctx, cfg, newGitRunner())
 	params, err := createRequestParam(ctx, cfg, testTargets, *apiClient, testRunner)
 	if err != nil {
 		return plan.TestPlan{}, nil, err
 	}
 
-	return apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
+	if cfg.SelectionStrategy == resultHistoryStrategy {
+		params.DependencyMap = inputs()
+		if params.DependencyMap == nil {
+			params.Selection = nil
+		}
+	}
+	p, raw, err := apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
+	// Older servers may reject dependency selection; one retry without it still surfaces other bad requests.
+	if _, rejected := errors.AsType[*api.BadRequestError](err); rejected && params.DependencyMap != nil {
+		printWarning(os.Stderr, "Test Engine rejected dependency selection. Requesting the full suite.")
+		params.Selection = nil
+		params.DependencyMap = nil
+		return apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
+	}
+	return p, raw, err
+}
+
+func handlePlanError(cfg *config.Config, err error) error {
+	if cfg.SelectionStrategy == resultHistoryStrategy && errors.Is(err, api.ErrInvalidPlan) {
+		printWarn("Invalid plan", "Could not decode the dependency plan.")
+		return nil
+	}
+	return handleError(err)
+}
+
+func invalidPlanStructure(p plan.TestPlan) bool {
+	if hasNullTask(p) {
+		return true
+	}
+	if p.Parallelism > 0 {
+		return false
+	}
+	for _, task := range p.Tasks {
+		if len(task.Tests) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNullTask(p plan.TestPlan) bool {
+	for _, task := range p.Tasks {
+		if task == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Empty shards alone don't establish that selection succeeded.
+func emptyPlan(cfg *config.Config, p plan.TestPlan) bool {
+	if p.SelectedNothing() {
+		return false
+	}
+	if cfg.SelectionStrategy != resultHistoryStrategy {
+		return len(p.Tasks) == 0
+	}
+	for _, task := range p.Tasks {
+		if task != nil && len(task.Tests) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // createTestPlan requests a plan and substitutes a locally-computed fallback
 // when the server errors or returns an error plan, so the caller always gets a
 // plan. Used by the --json and --pipeline-upload output modes.
 func createTestPlan(ctx context.Context, cfg *config.Config, testTargets []string, apiClient *api.Client, testRunner runner.TestRunner) (plan.TestPlan, error) {
-	testPlan, _, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner)
+	testPlan, _, err := requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner, dependencyPlanInputs(ctx, apiClient, cfg))
 	if err != nil {
 		return makeFallbackPlan(cfg), err
 	}
 
-	// The server can return an "error" plan indicated by an empty task list (i.e. `{"tasks": {}}`).
-	// In this case, we should create a fallback plan. A selection that matched
-	// no tests is not an error: the server's plan has nothing to run.
-	if len(testPlan.Tasks) == 0 && !testPlan.SelectedNothing() {
+	if invalidPlanStructure(testPlan) || emptyPlan(cfg, testPlan) {
 		warnErrorPlan()
 		return makeFallbackPlan(cfg), nil
 	}
@@ -309,14 +373,15 @@ func autoCollectGitMetadata(ctx context.Context, cfg *config.Config, runner git.
 	// Use user-provided base_branch from --metadata if present
 	explicit := cfg.Metadata["base_branch"]
 	remote := cfg.Remote
+	includeDiff := cfg.SelectionStrategy != resultHistoryStrategy
 	baseBranch, err := git.ResolveBaseBranch(ctx, runner, explicit, remote)
-	if err != nil {
+	if err == nil {
+		debug.Printf("auto-detected base branch: %s", baseBranch)
+	} else if includeDiff {
 		fmt.Fprintln(os.Stderr, "⚠️ Could not resolve base branch for diff metadata. "+
 			"Set --metadata base_branch=<branch> if your repo uses a non-standard default branch.")
-	} else {
-		debug.Printf("auto-detected base branch: %s", baseBranch)
 	}
 
-	autoMetadata := git.CollectPlanMetadata(ctx, runner, baseBranch)
+	autoMetadata := git.CollectPlanMetadata(ctx, runner, baseBranch, includeDiff)
 	cfg.Metadata = git.MergeMetadata(cfg.Metadata, autoMetadata)
 }

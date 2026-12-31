@@ -12,6 +12,7 @@ from .logger import logger
 from .failure_reasons import failure_reasons
 
 if TYPE_CHECKING:
+    from .program_status import FailureMarkers
     from .otel.plugin import OTelPlugin
 
 
@@ -33,12 +34,12 @@ def _is_subtest_report(report):
 class BuildkitePlugin:
     """Buildkite test collector plugin for Pytest"""
 
-    # 8 attributes of tracking state seems reasonable for this plugin
     # pylint: disable=too-many-instance-attributes
 
-    def __init__(self, payload, rootpath=None):
+    def __init__(self, payload, rootpath=None, *, markers: Optional["FailureMarkers"] = None):
         self.payload = payload
         self.rootpath = rootpath
+        self.markers = markers
         self.in_flight = {}
         self.spans = {}
         # Tracks nodeids whose in-flight result was set to failed by a
@@ -170,6 +171,8 @@ class BuildkitePlugin:
     def pytest_runtest_logreport(self, report):
         """pytest_runtest_logreport hook callback to get test outcome after test call"""
         logger.debug('hook=pytest_runtest_logreport nodeid=%s when=%s', report.nodeid, report.when)
+        if self.markers and report.failed:
+            self.markers.remember(report)
 
         # Handle SubtestReport objects (pytest>=9.0 built-in subtests).
         #
@@ -337,6 +340,8 @@ class BuildkitePlugin:
         test_data = test_data.finish()
         logger.debug('-> finalize_test nodeid=%s duration=%s', nodeid, test_data.history.duration)
         self.payload = self.payload.push_test_data(test_data)
+        if self.markers:
+            self.markers.finalize(nodeid, test_data, nodeid in self._failed_by_subtest)
         if self.otel is not None:
             self.otel.finalized(nodeid, test_data)
 

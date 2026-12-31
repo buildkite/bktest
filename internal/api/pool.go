@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/buildkite/bktest/v3/internal/debug"
@@ -23,6 +25,7 @@ import (
 type Pool struct {
 	ID          string          `json:"id"`
 	State       string          `json:"state"`
+	Retried     *bool           `json:"retried,omitempty"`
 	Parallelism *int            `json:"parallelism,omitempty"`
 	MutedTests  []plan.TestCase `json:"muted_tests"`
 	Error       *struct {
@@ -80,7 +83,8 @@ func (e *PoolError) Error() string {
 }
 
 func (c *Client) poolURL(id string) string {
-	return fmt.Sprintf("%s/v2/organizations/%s/test-scheduler/pools/%s", c.ServerBaseURL, url.PathEscape(c.OrganizationSlug), url.PathEscape(id))
+	baseURL := strings.TrimRight(cmp.Or(c.schedulerBaseURL, c.ServerBaseURL), "/")
+	return fmt.Sprintf("%s/v2/organizations/%s/test-scheduler/pools/%s", baseURL, url.PathEscape(c.OrganizationSlug), url.PathEscape(id))
 }
 
 func (c *Client) PlanPool(ctx context.Context, params PoolPlanParams) (Pool, error) {

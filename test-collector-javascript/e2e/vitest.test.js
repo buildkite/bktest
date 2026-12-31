@@ -29,7 +29,7 @@ describe('examples/vitest', () => {
 				setTimeout(() => {
 					uploads.push({ headers: request.headers, body: JSON.parse(body) });
 					response.writeHead(200, { 'Content-Type': 'application/json' });
-					response.end('{}');
+					response.end(JSON.stringify({ authorization: request.headers.authorization }));
 				}, 50);
 			});
 		});
@@ -41,6 +41,18 @@ describe('examples/vitest', () => {
 
 	beforeEach(() => { uploads = []; });
 	afterAll((done) => { server.close(done); });
+
+	test('omits the suite token from upload debug output', async () => {
+		const token = 'dummy-suite-token-for-debug-test';
+		const { stdout } = await promisify(exec)('npm test -- passed.test.js', {
+			cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: token },
+		});
+
+		expect(stdout).toContain('Test Engine Sending:');
+		expect(stdout).not.toContain(token);
+		expect(uploads).toHaveLength(1);
+		expect(uploads[0].headers.authorization).toBe(`Token token="${token}"`);
+	}, 10000);
 
 	test('it uploads once before exiting, without writing a JSON report', async () => {
 		const { stdout } = await promisify(exec)('npm test -- passed.test.js', { cwd, env });
@@ -82,22 +94,39 @@ describe('examples/vitest', () => {
 		await promisify(exec)("npm test -- passed.test.js -t 'is skipped$|is pending$'", { cwd, env });
 
 		expect(uploads).toHaveLength(1);
-		expect(uploads[0].body.data).toHaveLength(4);
+		// Vitest 3+ omits the tests the name pattern filtered out.
+		expect(uploads[0].body.data).toHaveLength(vitestMajor >= 3 ? 2 : 4);
 		for (const test of uploads[0].body.data) {
 			expect(test.history).toEqual({ section: 'top', start_at: 0, end_at: 0, duration: null });
 		}
 	}, 10000);
 
+	test('it omits the tests --testNamePattern filtered out', async () => {
+		// Anchor the nested name with the version's suite separator, so a reporter
+		// joining names differently from Vitest drops the test that ran.
+		const separator = vitestMajor >= 5 ? ' > ' : ' ';
+		await promisify(exec)(`npm test -- example.test.js -t '^sum${separator}40 \\+ 1 equal 42$'`, { cwd, env }).catch(error => error);
+
+		expect(uploads).toHaveLength(1);
+		const tests = uploads[0].body.data.map(test => [test.scope, test.name, test.result]);
+		// The Vitest 1–2 reporter still reports them as skipped.
+		if (vitestMajor >= 3) expect(tests).toEqual([['sum', '40 + 1 equal 42', 'failed']]);
+		else expect(tests).toContainEqual(['', '1 + 2 to equal 3', 'skipped']);
+	}, 10000);
+
+	test('it keeps every test a global --testNamePattern matched', async () => {
+		await promisify(exec)('vitest run --config global-pattern.config.js example.test.js', { cwd, env }).catch(error => error);
+
+		expect(uploads).toHaveLength(1);
+		const names = uploads[0].body.data.map(test => test.name);
+		expect(names).toEqual(expect.arrayContaining(['1 + 2 to equal 3', '40 + 1 equal 42']));
+		if (vitestMajor >= 3) expect(names).toHaveLength(2);
+	}, 10000);
+
 	describe('when token is defined through reporter options', () => {
 		test('it uses the correct token', (done) => {
-			exec('vitest run --config token.config.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, (error, stdout, stderr) => {
-				expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-				const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-				const json = JSON.parse(jsonMatch[1])["headers"]
-
-				expect(json).toHaveProperty("Authorization", 'Token token="abc"')
-
+			exec('vitest run --config token.config.js', { cwd, env: { ...env, BUILDKITE_ANALYTICS_TOKEN: undefined } }, () => {
+				expect(uploads[0]?.headers.authorization).toBe('Token token="abc"');
 				done()
 			})
 		}, 10000) // 10s timeout
@@ -105,21 +134,19 @@ describe('examples/vitest', () => {
 
 	describe('when token is defined through BUILDKITE_ANALYTICS_TOKEN', () => {
 		test('it uses the correct token', (done) => {
-			exec('npm test', { cwd, env }, (error, stdout, stderr) => {
-				expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
-
-				const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)
-				const json = JSON.parse(jsonMatch[1])["headers"]
-
-				expect(json).toHaveProperty("Authorization", 'Token token="xyz"')
-
+			exec('npm test', { cwd, env }, () => {
+				expect(uploads[0]?.headers.authorization).toBe('Token token="xyz"');
 				done()
 			})
 		}, 10000) // 10s timeout
 	})
 
 	test('it posts the correct JSON', async () => {
-		const { stdout } = await promisify(exec)('npm test', { cwd, env }).catch(error => error)
+		const { stdout, stderr } = await promisify(exec)('npm test', {
+			cwd, env: { ...env, BUILDKITE_PROGRAM_STATUS: 'true' },
+		}).catch(error => error)
+		expect(stderr.match(/\x1b\]7501;/g)).toHaveLength(1)
+		expect(stderr).toMatch(/sum (?:> )?40 \+ 1 equal 42 \(example\.test\.js\)\x1b\]7501;/)
 		expect(stdout).toMatch(/.*Test Engine Sending: ({.*})/m);
 
 		const jsonMatch = stdout.match(/.*Test Engine Sending: ({.*})/m)

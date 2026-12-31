@@ -370,6 +370,30 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
 }
 
 ;(otelSupported ? describe : describe.skip)('file-backed parent export', () => {
+  test('records dependencies alongside OpenTelemetry spans without listing installed packages', async () => {
+    server = await startOtlpServer()
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), 'jest-otel-inputs-'))
+    try {
+      const result = await spoolRun({
+        files: 2, args: ['--runInBand'],
+        env: { BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+        body: `test('work', () => {
+          if (__filename.endsWith('1.test.js')) require('@opentelemetry/api').trace.getTracer('fixture').startSpan('child').end()
+        })`,
+      })
+      expect(result.code).toBe(0)
+      expect(server.spans().map(span => span.name).sort()).toEqual(['child', 'test.execution', 'test.execution'])
+      const records = fs.readdirSync(output).map(file => JSON.parse(fs.readFileSync(path.join(output, file))))
+      expect(records).toHaveLength(2)
+      for (const record of records) {
+        expect(record.files).toContain(record.test_file)
+        expect(record.files).not.toContainEqual(expect.stringContaining('node_modules/@opentelemetry/'))
+      }
+    } finally {
+      fs.rmSync(output, { recursive: true, force: true })
+    }
+  }, 30000)
+
   test('keeps test and child uploads enabled for an inherited-property sampler name', async () => {
     server = await startOtlpServer()
     const result = await spoolRun({ args: ['--runInBand'], env: { OTEL_TRACES_SAMPLER: '__proto__' } })
@@ -964,11 +988,16 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
         runtime: path.join(dir, 'runtime.js'),
         reporters: ['default', [require.resolve('../jest/reporter'), { otelEnabled: true }]],
       }
-      const outcome = await runChildren('extended', { config: JSON.stringify(config) })
+      const output = path.join(dir, 'records')
+      const outcome = await runChildren('extended', {
+        config: JSON.stringify(config),
+        env: { BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES: '1', BUILDKITE_TEST_ENGINE_DEPENDENCY_RECORD_DIR: output },
+      })
       if (outcome.result.code) throw new Error(outcome.result.stderr)
       expect(outcome.result.code).toBe(0)
       expect(outcome.warnings).toEqual([])
       expect(outcome.roots.map((span) => span.attributes['buildkite.test.name']).sort()).toEqual(['one', 'two'])
+      expect(fs.readdirSync(output)).toHaveLength(1)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   }, 60000)
 
@@ -1519,11 +1548,18 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
       flakyServer = await startOtlpServer({ respond: (index) => (index === 0 ? 503 : 200) })
       result = await run('jest --config otel.config.js', {
         ...baseEnv,
+        BUILDKITE_PROGRAM_STATUS: 'true',
         BUILDKITE_TESTS_OTLP_TOKEN: 'relay-token',
         BUILDKITE_ANALYTICS_OTLP_ENDPOINT: flakyServer.url,
       })
     }, 30000)
     afterAll(() => flakyServer.close())
+
+    test('marks each failed attempt once, including tests that pass on retry', () => {
+      const failures = result.stderr.split('\n').filter(line => line.includes('\x1b]7501;'))
+      expect(failures).toHaveLength(7)
+      expect(failures.filter(line => line.includes('passes on the second'))).toHaveLength(2)
+    })
 
     test('exports every test as a root test.execution span and uploads no JSON', () => {
       expect(result.code).toBe(1)
@@ -1769,6 +1805,20 @@ const spoolRun = async ({ files = 1, body, args = [], env = {}, config: override
     expect(result.stdout).not.toMatch(/Test Engine Sending:/)
     expect(result.stderr).toMatch(/TEST RESULTS MISSING: 1 test\.execution span\(s\), 0 child span\(s\) were not acknowledged \(ECONNREFUSED\)/)
   }, 90000)
+
+  test('sends no spans for the tests --testNamePattern filtered out', async () => {
+    server = await startOtlpServer()
+    const result = await run('jest --config otel.config.js example.test.js --testNamePattern "equal 42"', {
+      ...baseEnv,
+      BUILDKITE_TESTS_OTLP_TOKEN: 'relay-token',
+      BUILDKITE_ANALYTICS_TOKEN: 'xyz',
+      BUILDKITE_ANALYTICS_OTLP_ENDPOINT: server.url,
+    })
+
+    expect(result.code).toBe(1)
+    expect(server.spans().map(spanRecord).map(({ scope, name, result }) => [scope, name, result])).toEqual([['sum', '40 + 1 equal 42', 'fail']])
+    expect(result.stderr).not.toMatch(/TEST RESULTS MISSING/)
+  }, 30000)
 
   test('accounts for every span when the endpoint refuses connections for longer than the flush budget', async () => {
     const closed = await startOtlpServer()

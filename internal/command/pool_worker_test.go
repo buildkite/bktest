@@ -986,6 +986,47 @@ func TestPoolWorkerPrefetchesNextLeaseAtLearnedPace(t *testing.T) {
 	})
 }
 
+func TestJobRetrySchedulerHandsOffRenewedLeaseAfterStartup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lease := costLease("retry", time.Minute)
+		lease.Retry = true
+		lease.ExpiresAt = time.Now().Add(30 * time.Second)
+		startup := &poolSource{leaseLog: leaseLog}
+		r := &jobRetryScheduler{granted: startup.track(&fakePoolScheduler{}, "pool", *lease, "consuming")}
+		time.Sleep(45 * time.Second)
+		response, err := r.AcquireLease(context.Background(), "pool")
+		if err != nil || response.Lease == nil || !response.Lease.Retry || !response.Lease.ExpiresAt.After(time.Now()) {
+			t.Fatalf("retry lease after startup = %+v, err=%v", response.Lease, err)
+		}
+	})
+}
+
+func TestPoolWorkerDispatchesRenewedPrefetch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := newPoolSource(cancel)
+		two := costLease("two", time.Minute)
+		// Prefetched at 47s, renewed at 50s, dispatched at 61s.
+		two.ExpiresAt = time.Now().Add(56 * time.Second)
+		f := &fakePoolScheduler{
+			acquire:  leaseSequence(costLease("one", time.Minute), two),
+			complete: func(context.Context, []api.AttemptResult) error { return nil },
+		}
+		go s.work(ctx, f, api.Pool{ID: "pool"}, 0)
+		time.Sleep(time.Second)
+		one := dispatchOffered(t, s, "one")
+		time.Sleep(time.Minute)
+		passBatch(s, one)
+		passBatch(s, dispatchOffered(t, s, "two"))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if err := s.outcome(); err != nil || s.passedAttempts != 2 {
+			t.Fatalf("outcome=%v passed=%d", err, s.passedAttempts)
+		}
+	})
+}
+
 func TestPoolWorkerReleasesUnusedPrefetchedLease(t *testing.T) {
 	for _, mode := range []string{"idle", "terminating"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1031,6 +1072,53 @@ func TestPoolWorkerReleasesUnusedPrefetchedLease(t *testing.T) {
 				}
 				if a := acquires(f); !slices.Equal(a, []string{"acquire one", "acquire two", "acquire none"}) {
 					t.Fatalf("acquires=%v", a)
+				}
+				if err := s.outcome(); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+// Released retry attempts can't be leased by the same job again, so an
+// overrunning lease must not release a retry lease that hasn't run.
+func TestPoolWorkerKeepsRetryLeasesBehindAnOverrunningLease(t *testing.T) {
+	for _, mode := range []string{"retry current", "original current"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				s := newPoolSource(cancel)
+				one, two := costLease("one", time.Minute), costLease("two", time.Minute)
+				one.Retry, two.Retry = mode == "retry current", true
+				f := &fakePoolScheduler{
+					acquire:  leaseSequence(one, two),
+					complete: func(context.Context, []api.AttemptResult) error { return nil },
+					release:  func() error { return nil },
+				}
+				done := make(chan struct{})
+				go func() { defer close(done); s.work(ctx, f, api.Pool{ID: "pool"}, 0) }()
+				time.Sleep(time.Second)
+				first := dispatchOffered(t, s, "one")
+				// Run well past the prefetch time and the idle limit.
+				time.Sleep(2 * time.Minute)
+				synctest.Wait()
+				wantAcquires := []string{"acquire one", "acquire two"}
+				if mode == "retry current" {
+					// A retry lease doesn't prefetch before its final result.
+					wantAcquires = wantAcquires[:1]
+				}
+				if got := acquires(f); !slices.Equal(got, wantAcquires) {
+					t.Fatalf("acquires=%v, want %v", got, wantAcquires)
+				}
+				passBatch(s, first)
+				passBatch(s, dispatchOffered(t, s, "two"))
+				time.Sleep(time.Second)
+				<-done
+				got := f.recorded()
+				if slices.Contains(got, "release two") || !slices.Contains(got, "complete one") || !slices.Contains(got, "complete two") {
+					t.Fatalf("calls=%v", got)
 				}
 				if err := s.outcome(); err != nil {
 					t.Fatal(err)

@@ -5,6 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from publish import open_stage, validate_ref
@@ -12,7 +13,22 @@ from release_input import approved_input
 from release_pr import ReleasePR, git, git_auth
 
 LEGACY = 'https://github.com/buildkite/test-engine-client.git'
-PROJECTOR = 'c4eccfc3f559a449b0f7018581659cedc1eba5bd'
+PROJECTOR = '1eafe990444f484938dbaf4b5d8b9c290d317de7'
+
+
+def check_export(canonical, source):
+    with tempfile.TemporaryDirectory() as temp:
+        tools = Path(temp) / 'tools'
+        output = Path(temp) / 'module'
+        git(temp, 'init', '--quiet', str(tools))
+        git(tools, 'fetch', '--depth=1', '--no-tags', LEGACY, PROJECTOR)
+        git(tools, 'checkout', PROJECTOR, '--', 'util/legacy-source')
+        subprocess.run([sys.executable, tools / 'util/legacy-source/project.py',
+                        'generate', canonical, source, output], check=True)
+        env = dict(os.environ, GOWORK='off', GOBIN=temp)
+        subprocess.run(['go', 'test', '-mod=readonly', '.'], cwd=output, env=env, check=True)
+        subprocess.run(['go', 'install', '-mod=readonly', '.'], cwd=output, env=env, check=True)
+        subprocess.run([Path(temp) / 'test-engine-client', '--version'], check=True)
 
 
 def project(canonical, legacy, projector, tag, source, expected):
@@ -56,11 +72,13 @@ def tag_merge(legacy, projector, expected, commit, tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'tag'])
+    parser.add_argument('action', choices=['check', 'prepare', 'tag'])
     args = parser.parse_args()
     canonical = Path.cwd()
     tag = os.environ.get('BUILDKITE_TAG', '')
     source = git(canonical, 'rev-parse', 'HEAD')
+    if args.action == 'check':
+        return check_export(canonical, source)
     validate_ref(tag, source)
     if git(canonical, 'rev-parse', f'refs/tags/{tag}^{{commit}}') != source:
         raise ValueError('canonical tag differs from the checkout')

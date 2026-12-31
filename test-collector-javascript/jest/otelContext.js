@@ -99,7 +99,7 @@ class JestOtelContext {
     if (this.mode !== null) return
     this.mode = 'off'
     try {
-      this.api = this.runtime.requireModule(this.testPath, '@opentelemetry/api')
+      this.api = this.packages.collectorImport(() => this.runtime.requireModule(this.testPath, '@opentelemetry/api'))
       this.loadedApi(this.api)
       if (!this.apis.has(this.api)) this.api = this.session.api // a mapped or manual mock
       // NODE_OPTIONS can register a provider outside the sandbox too.

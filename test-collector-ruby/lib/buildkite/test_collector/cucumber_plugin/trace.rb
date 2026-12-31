@@ -26,6 +26,10 @@ module Buildkite::TestCollector::CucumberPlugin
       end
     end
 
+    def full_name
+      "#{scope}: #{name}"
+    end
+
     private
 
     def gherkin_parser

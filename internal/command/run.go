@@ -20,7 +20,9 @@ import (
 	"github.com/buildkite/bktest/v3/internal/git"
 	"github.com/buildkite/bktest/v3/internal/otlprelay"
 	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/buildkite/bktest/v3/internal/programstatus"
 	"github.com/buildkite/bktest/v3/internal/runner"
+	"github.com/buildkite/bktest/v3/internal/runners/jest"
 	"github.com/buildkite/bktest/v3/internal/version"
 	"github.com/olekukonko/tablewriter"
 	"github.com/urfave/cli/v3"
@@ -49,9 +51,10 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 	defer drainRelay()
 
+	limitJestRecordingToUploads(cfg)
 	testRunner, err := runner.DetectRunner(cfg)
 	if err != nil {
-		return fmt.Errorf("unsupported value for BUILDKITE_TEST_ENGINE_TEST_RUNNER: %w", err)
+		return err
 	}
 
 	testTargets, err := getTestTargets(cfg, testRunner, testListFilename)
@@ -103,6 +106,9 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 
 	// execute tests
+	programstatus.Working("Running tests")
+	// Read before running: retries replace the node's tests with the failed ones.
+	assignedTests := len(thisNodeTask.Tests) > 0
 	var timeline []api.Timeline
 	failOnNoTests := cfg.FailOnNoTests != nil && *cfg.FailOnNoTests
 	runResult, runErr := runTestsWithRetry(ctx, apiClient, cfg, testRunner, &thisNodeTask.Tests, cfg.MaxRetries, testPlan.MutedTests, &timeline, cfg.RetryForMutedTest, failOnNoTests)
@@ -119,11 +125,25 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	// the build can cascade to failing before this job actually exits.
 	promiseFailureIfNeeded(ctx, cfg, runResult)
 
-	printReport(runResult, testPlan.SkippedTests, testRunner.Name())
+	err = runOutcome(testRunner.Name(), runResult, runErr)
+	statusMsg := runStatusMessage(runResult, err)
+	printReport(runResult, testPlan.SkippedTests, testRunner.Name(), err, statusMsg)
 	if !testPlan.Fallback {
 		sendMetadata(ctx, apiClient, cfg, timeline, runResult.Statistics())
 	}
+	if uploadErr := uploadDependencies(ctx, apiClient, cfg, &runResult, locationPrefix); uploadErr != nil {
+		reportDependencyUploadFailure(ctx, cfg, uploadErr)
+	}
 
+	if !assignedTests && err == nil {
+		statusMsg = "No tests to run"
+	}
+	programstatus.Finish(err, statusMsg)
+	return err
+}
+
+// runOutcome returns the error bktec run exits with after running the tests.
+func runOutcome(runnerName string, runResult runner.RunResult, runErr error) error {
 	if exitError := new(exec.ExitError); errors.As(runErr, &exitError) {
 		// We can't definitively confirm the non-zero exit was caused by muted test failures,
 		// since runners like rspec or jest can exit with code 1 for non-test-failure reasons too.
@@ -132,7 +152,7 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 		if exitError.ExitCode() == 1 && runResult.OnlyMutedFailures() {
 			return nil
 		}
-		return fmt.Errorf("%s exited with error: %w", testRunner.Name(), runErr)
+		return fmt.Errorf("%s exited with error: %w", runnerName, runErr)
 	}
 
 	if runErr == nil && len(runResult.NotRunTests()) > 0 {
@@ -140,6 +160,44 @@ func Run(ctx context.Context, cfg *config.Config, testListFilename string) error
 	}
 
 	return runErr
+}
+
+// runStatusMessage summarises a finished run for its program status record,
+// such as "3 failed, 1 test file errored, 120 passed, 2 passed on retry".
+// It returns "" when err isn't explained by the results, such as a runner
+// exiting non-zero after every test passed, so the status reports err instead.
+func runStatusMessage(runResult runner.RunResult, err error) string {
+	if runErr := runResult.Error(); err != nil && runErr != nil && len(runResult.ErroredFiles()) == 0 {
+		// The runner failed outside of the tests.
+		return runErr.Error()
+	}
+	stats := runResult.Statistics()
+	var problems, others []string
+	count := func(parts *[]string, n int, format string) {
+		if n > 0 {
+			*parts = append(*parts, fmt.Sprintf(format, n))
+		}
+	}
+	count(&problems, stats.Failed, "%d failed")
+	if n := len(runResult.ErroredFiles()); n == 1 {
+		problems = append(problems, "1 test file errored")
+	} else {
+		count(&problems, n, "%d test files errored")
+	}
+	count(&problems, stats.NotRun, "%d failed to run")
+	if err != nil && len(problems) == 0 {
+		return ""
+	}
+	count(&others, stats.PassedOnFirstRun, "%d passed")
+	count(&others, stats.PassedOnRetry, "%d passed on retry")
+	count(&others, stats.MutedPassed, "%d muted passed")
+	count(&others, stats.MutedFailed, "%d muted failed")
+	count(&others, stats.Skipped, "%d skipped")
+	if summary := append(problems, others...); len(summary) > 0 {
+		return strings.Join(summary, ", ")
+	}
+	// Some runners, such as Cypress, don't report results per test.
+	return "Tests passed"
 }
 
 func startOTLPRelay(cfg *config.Config) (*otlprelay.Relay, error) {
@@ -362,7 +420,7 @@ func makePromiseFailureCommand(ctx context.Context, cfg *config.Config, exitStat
 	return cmd
 }
 
-func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.TestCase, runnerName string) {
+func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.TestCase, runnerName string, runErr error, statusMsg string) {
 	status := runResult.Status()
 	if status == runner.RunStatusUnknown {
 		return
@@ -370,6 +428,7 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 
 	fmt.Println("+++ ========== Buildkite Test Engine Report  ==========")
 
+	failedTests := runResult.FailedTests()
 	switch status {
 	case runner.RunStatusPassed:
 		if len(runResult.FailedMutedTests()) > 0 {
@@ -378,7 +437,7 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 			fmt.Println("✅ All tests passed.")
 		}
 	case runner.RunStatusFailed:
-		if len(runResult.FailedTests()) == 0 && len(runResult.NotRunTests()) > 0 {
+		if len(failedTests) == 0 && len(runResult.NotRunTests()) > 0 {
 			fmt.Println("❌ Some tests failed to run.")
 		} else {
 			fmt.Println("❌ Some tests failed.")
@@ -420,12 +479,15 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 			}
 		}
 
-		failedTests := runResult.FailedTests()
 		if len(failedTests) > 0 {
 			fmt.Println("")
 			fmt.Println("+++ Failed Tests:")
-			for _, failedTests := range runResult.FailedTests() {
-				fmt.Printf("- %s %s\n", failedTests.Scope, failedTests.Name)
+			for i, test := range failedTests {
+				fmt.Printf("- %s %s", test.Scope, test.Name)
+				if runErr != nil && i == len(failedTests)-1 {
+					programstatus.FailedTests(statusMsg)
+				}
+				fmt.Println()
 			}
 		}
 
@@ -464,14 +526,21 @@ func printReport(runResult runner.RunResult, testsSkippedByTestEngine []plan.Tes
 			fmt.Printf("- %s\n", file)
 		}
 	}
-	fmt.Println("===================================================")
+	// Keep the failure diagnostic out of the last group, often skipped tests.
+	if runErr != nil && len(failedTests) == 0 {
+		fmt.Println("+++ Test run result")
+	} else {
+		fmt.Println("===================================================")
+	}
 }
 
 func createTimestamp() string {
 	return time.Now().Format(time.RFC3339Nano)
 }
 
-func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Config, testRunner runner.TestRunner) {
+// uploadResults uploads the runner's result file. retry reports that a retry
+// wrote the file.
+func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Config, testRunner runner.TestRunner, retry bool) {
 	if !cfg.UploadResults || cfg.UploadToken == "" {
 		return
 	}
@@ -479,13 +548,45 @@ func uploadResults(ctx context.Context, apiClient *api.Client, cfg *config.Confi
 	if format == "" {
 		return
 	}
-	if _, err := os.Stat(testRunner.ResultFilePath()); err != nil {
+	path := testRunner.ResultFilePath()
+	if _, err := os.Stat(path); err != nil {
 		return
 	}
+	if retry && format == "jest-json" {
+		if filtered, err := omitNotRunTests(path); err != nil {
+			fmt.Printf("Buildkite Test Engine Client: Uploading the full retry report, which records the tests that didn't run again as skipped: %v\n", err)
+		} else {
+			defer os.Remove(filtered)
+			path = filtered
+		}
+	}
 	fmt.Println("Buildkite Test Engine Client: Uploading test results to Test Engine")
-	if err := apiClient.UploadTestResults(ctx, cfg.UploadToken, testRunner.ResultFilePath(), format, cfg.TestRunner, testRunner.LocationPrefix(), cfg.UploadTags); err != nil {
+	if err := apiClient.UploadTestResults(ctx, cfg.UploadToken, path, format, cfg.TestRunner, testRunner.LocationPrefix(), cfg.UploadTags); err != nil {
 		fmt.Printf("Buildkite Test Engine Client: Failed to upload test results to Test Engine: %v\n", err)
 	}
+}
+
+// omitNotRunTests writes a copy of a Jest or Vitest retry report with only the
+// tests that ran, leaving the runner's report as it was written, and returns its path.
+func omitNotRunTests(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	filtered, err := jest.OmitNotRunTests(data)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp("", "bktest-retry-*.json")
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	if _, err := file.Write(filtered); err != nil {
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
 }
 
 func sendMetadata(ctx context.Context, apiClient *api.Client, cfg *config.Config, timeline []api.Timeline, statistics runner.RunStatistics) {
@@ -540,6 +641,7 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 			})
 		} else {
 			fmt.Printf("+++ Buildkite Test Engine Client: ♻️ Attempt %d of %d to retry failing tests\n", attemptCount, maxRetries)
+			programstatus.Working(fmt.Sprintf("Retrying %d failed tests (attempt %d of %d)", len(*testsCases), attemptCount, maxRetries))
 			*timeline = append(*timeline, api.Timeline{
 				Event:     fmt.Sprintf("retry_%d_start", attemptCount),
 				Timestamp: createTimestamp(),
@@ -550,7 +652,10 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 			runErr = err
 		}
 
-		uploadResults(ctx, apiClient, cfg, testRunner)
+		clearFailed := errors.Is(runErr, runner.ErrClearResultFile)
+		if !clearFailed {
+			uploadResults(ctx, apiClient, cfg, testRunner, attemptCount > 0)
+		}
 
 		if attemptCount == 0 {
 			*timeline = append(*timeline, api.Timeline{
@@ -569,7 +674,7 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 		// retrying the failed tests, so the run is terminal. Test files that
 		// failed to run, such as files that didn't load, still error the run,
 		// but the other files' failed tests are retried.
-		if !runResult.Retryable() {
+		if clearFailed || !runResult.Retryable() {
 			return *runResult, runErr
 		}
 
@@ -602,7 +707,16 @@ func runTestsWithRetry(ctx context.Context, apiClient *api.Client, cfg *config.C
 }
 
 func logSignalAndExit(name string, signal syscall.Signal) {
-	fmt.Printf("Buildkite Test Engine Client: %s was terminated with signal: %v\n", name, signal)
+	// SIGINT and SIGTERM stop a run, like interrupting pool run's runner.
+	interrupted := signal == syscall.SIGINT || signal == syscall.SIGTERM
+	err := fmt.Errorf("%s was terminated with signal: %v", name, signal)
+	if !interrupted {
+		programstatus.Finish(err, "")
+	}
+	fmt.Printf("Buildkite Test Engine Client: %v\n", err)
+	if interrupted {
+		programstatus.Interrupted()
+	}
 
 	// Exit with 128 + signal number, the standard convention.
 	exitCode := 128 + int(signal)
@@ -619,65 +733,35 @@ func fetchOrCreateTestPlan(ctx context.Context, apiClient *api.Client, cfg *conf
 			printPlanningSummary(os.Stderr, resolved, source, cfg)
 		}
 	}()
+	inputs := dependencyPlanInputs(ctx, apiClient, cfg)
 	debug.Println("Fetching test plan")
 
 	// Fetch the plan from the server's cache.
 	cachedPlan, raw, err := apiClient.FetchTestPlanRaw(ctx, cfg.SuiteSlug, cfg.Identifier, cfg.JobRetryCount)
-
-	if err != nil {
-		if handledErr := handleError(err); handledErr != nil {
-			return plan.TestPlan{}, nil, handledErr
-		}
-		return plan.CreateFallbackPlan(testTargets, cfg.Parallelism), nil, nil
-	}
-
 	if cachedPlan != nil {
-		// The server can return an "error" plan indicated by an empty task list (i.e. `{"tasks": {}}`).
-		// In this case, we should create a fallback plan. A selection that
-		// matched no tests is not an error: there is nothing to run.
-		if len(cachedPlan.Tasks) == 0 && !cachedPlan.SelectedNothing() {
-			warnErrorPlan()
-			return plan.CreateFallbackPlan(testTargets, cfg.Parallelism), nil, nil
-		}
-
 		debug.Printf("Test plan found. Identifier: %q", cfg.Identifier)
-		return *cachedPlan, raw, nil
+		resolved = *cachedPlan
+	} else if err == nil {
+		debug.Println("No test plan found, creating a new plan")
+		source = sourceCreateResponse
+		resolved, raw, err = requestTestPlan(ctx, cfg, testTargets, apiClient, testRunner, inputs)
 	}
-
-	debug.Println("No test plan found, creating a new plan")
-	source = sourceCreateResponse
-
-	autoCollectGitMetadata(ctx, cfg, newGitRunner())
-
-	// If the cache is empty, create a new plan.
-	params, err := createRequestParam(ctx, cfg, testTargets, *apiClient, testRunner)
 	if err != nil {
-		if handledErr := handleError(err); handledErr != nil {
+		if handledErr := handlePlanError(cfg, err); handledErr != nil {
 			return plan.TestPlan{}, nil, handledErr
 		}
 		return plan.CreateFallbackPlan(testTargets, cfg.Parallelism), nil, nil
 	}
 
-	debug.Println("Creating test plan")
-	testPlan, raw, err := apiClient.CreateTestPlanRaw(ctx, cfg.SuiteSlug, params)
-
-	if err != nil {
-		if handledErr := handleError(err); handledErr != nil {
-			return plan.TestPlan{}, nil, handledErr
-		}
-		return plan.CreateFallbackPlan(testTargets, cfg.Parallelism), nil, nil
-	}
-
-	// The server can return an "error" plan indicated by an empty task list (i.e. `{"tasks": {}}`).
-	// In this case, we should create a fallback plan. A selection that
-	// matched no tests is not an error: there is nothing to run.
-	if len(testPlan.Tasks) == 0 && !testPlan.SelectedNothing() {
+	if hasNullTask(resolved) || emptyPlan(cfg, resolved) {
 		warnErrorPlan()
 		return plan.CreateFallbackPlan(testTargets, cfg.Parallelism), nil, nil
 	}
 
-	debug.Printf("Test plan created. Identifier: %q", cfg.Identifier)
-	return testPlan, raw, nil
+	if cachedPlan == nil {
+		debug.Printf("Test plan created. Identifier: %q", cfg.Identifier)
+	}
+	return resolved, raw, nil
 }
 
 // writeRunPlan writes the server response, or the actual local fallback split.

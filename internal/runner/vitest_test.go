@@ -51,7 +51,7 @@ func TestNewVitest(t *testing.T) {
 
 	for _, c := range cases {
 		got := NewVitest(c.input)
-		if diff := cmp.Diff(got.RunnerConfig, c.want, cmp.AllowUnexported(RunnerConfig{})); diff != "" {
+		if diff := cmp.Diff(got.info.Config, c.want); diff != "" {
 			t.Errorf("NewVitest(%v) diff (-got +want):\n%s", c.input, diff)
 		}
 	}
@@ -169,7 +169,7 @@ func TestVitestRun(t *testing.T) {
 		TestCommand: "npx vitest run --reporter=json --outputFile {{resultPath}}",
 		ResultPath:  "vitest.json",
 	})
-	t.Cleanup(func() { os.Remove(vitest.ResultPath) })
+	t.Cleanup(func() { os.Remove(vitest.ResultFilePath()) })
 
 	testCases := []plan.TestCase{{Path: "./spells/expelliarmus.spec.js"}}
 	result := NewRunResult([]plan.TestCase{})
@@ -194,7 +194,7 @@ func TestVitestRun_TestSkipped(t *testing.T) {
 		TestCommand: "npx vitest run --reporter=json --outputFile {{resultPath}}",
 		ResultPath:  "vitest.json",
 	})
-	t.Cleanup(func() { os.Remove(vitest.ResultPath) })
+	t.Cleanup(func() { os.Remove(vitest.ResultFilePath()) })
 
 	testCases := []plan.TestCase{{Path: "./skipped.spec.js"}}
 	result := NewRunResult([]plan.TestCase{})
@@ -222,7 +222,7 @@ func TestVitestRun_TestFailed(t *testing.T) {
 		TestCommand: "npx vitest run --reporter=json --outputFile {{resultPath}}",
 		ResultPath:  "vitest.json",
 	})
-	t.Cleanup(func() { os.Remove(vitest.ResultPath) })
+	t.Cleanup(func() { os.Remove(vitest.ResultFilePath()) })
 
 	testCases := []plan.TestCase{{Path: "./failure.spec.js"}}
 	result := NewRunResult([]plan.TestCase{})
@@ -352,10 +352,10 @@ func TestVitestRun_RetryNamePattern(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(reportPath, data, 0600); err != nil {
-				t.Fatal(err)
-			}
-			vitest := NewVitest(RunnerConfig{TestCommand: "true {{resultPath}}", ResultPath: reportPath})
+			vitest := NewVitest(RunnerConfig{
+				TestCommand: shellquote.Join("sh", "-c", `printf '%s' "$1" > "$2"`, "sh", string(data), "{{resultPath}}"),
+				ResultPath:  reportPath,
+			})
 			result := NewRunResult(nil)
 			require.ErrorContains(t, vitest.Run(result, []plan.TestCase{{Path: "multi.spec.js"}}, false), "Vitest finished with failed tests")
 			failed := result.FailedTests()
@@ -423,10 +423,14 @@ func TestVitestRun_RetryMustPassToClearFailure(t *testing.T) {
 	}
 	for _, status := range []string{"skipped", "pending", "todo", "omitted", "passed"} {
 		t.Run(status, func(t *testing.T) {
-			reportPath := filepath.Join(t.TempDir(), "vitest.json")
+			dir := t.TempDir()
+			reportPath := filepath.Join(dir, "vitest.json")
+			fixture := filepath.Join(dir, "fixture.json")
+			command := shellquote.Join("sh", "-c", `cp "$1" "$2"`, "sh", fixture, "{{resultPath}}")
 			vitest := NewVitest(RunnerConfig{
-				TestCommand: "true {{resultPath}}", RetryTestCommand: "true {{resultPath}} {{testNamePattern}}",
-				ResultPath: reportPath,
+				TestCommand:      command,
+				RetryTestCommand: command + " {{testNamePattern}}",
+				ResultPath:       reportPath,
 			})
 			result := NewRunResult(nil)
 			testCase := plan.TestCase{Scope: "suite", Name: "fails", Path: "multi.spec.js"}
@@ -439,7 +443,7 @@ func TestVitestRun_RetryMustPassToClearFailure(t *testing.T) {
 					assertions = "[]"
 				}
 				report := fmt.Sprintf(`{"testResults":[{"name":%q,"assertionResults":%s}]}`, testFile, assertions)
-				if err := os.WriteFile(reportPath, []byte(report), 0600); err != nil {
+				if err := os.WriteFile(fixture, []byte(report), 0600); err != nil {
 					t.Fatal(err)
 				}
 				err := vitest.Run(result, []plan.TestCase{testCase}, attempt.retry)

@@ -1,6 +1,7 @@
 """Buildkite test collector for Pytest."""
 
 import os
+import sys
 from typing import Tuple
 
 import pytest
@@ -10,6 +11,7 @@ from ..collector.run_env import RunEnvBuilder
 from ..collector.api import API
 from .span_collector import SpanCollector
 from .buildkite_plugin import BuildkitePlugin
+from .program_status import FailureMarkers, enabled
 from .otel import hookspec as otel_hookspec
 from .otel import plugin as otel_plugin
 
@@ -43,13 +45,19 @@ def pytest_configure(config):
 
     tags = env_builder.worker_id_tag()
     payload = Payload.init(env, tags=tags)
-    plugin = BuildkitePlugin(payload, rootpath=config.rootpath)
+    xdist_enabled, is_xdist_worker = _xdist_role(config)
+    # The controller replays worker reports. Keep its markers registered until
+    # the terminal summary, even when the persistent runner unloads the collector.
+    markers = None
+    if not is_xdist_worker and enabled(sys.stderr):
+        markers = FailureMarkers()
+        config.pluginmanager.register(markers)
+    plugin = BuildkitePlugin(payload, rootpath=config.rootpath, markers=markers)
     setattr(config, '_buildkite', plugin)
     config.pluginmanager.register(plugin)
 
     # The xdist controller only replays its workers' reports; the workers
     # upload (JSON or OTel) for themselves.
-    xdist_enabled, is_xdist_worker = _xdist_role(config)
     if not xdist_enabled or is_xdist_worker:
         otel = otel_plugin.build(os.environ, env, tags, plugin)
         if otel is not None:

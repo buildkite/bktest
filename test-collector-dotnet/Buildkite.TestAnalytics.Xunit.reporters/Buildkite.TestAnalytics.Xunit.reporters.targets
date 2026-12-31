@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <VSTestLogger Condition="'$(VSTestLogger)' == ''">buildkite</VSTestLogger>
+  </PropertyGroup>
+</Project>

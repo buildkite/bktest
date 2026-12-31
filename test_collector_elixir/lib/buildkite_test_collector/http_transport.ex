@@ -17,20 +17,29 @@ defmodule BuildkiteTestCollector.HttpTransport do
            json: payload,
            connect_options: [protocols: [:http1]]
          ) do
-      {:ok, _} -> {:ok, %{payload: %{data: [], data_size: 0}}}
-      {:error, reason} -> {:error, reason}
+      {:ok, %{status: status}} when status in 200..299 ->
+        {:ok, %{payload: %{data: [], data_size: 0}}}
+
+      {:ok, %{status: status}} ->
+        {:error, {:http_status, status}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
+  @type batch_result :: {:ok, Payload.t()} | {:error, any, Payload.t()}
+
   @doc """
-  If the payload contains at least the configured batch size (default 500) test
-  results, then send a batch to the API.
+  Send a full batch if available. Return the remaining results on HTTP rejection
+  so the formatter doesn't retry the rejected batch after every test. Keep the
+  original payload on transport errors.
   """
-  @spec maybe_send_batch(Payload.t()) :: {:ok, Payload.t()} | {:error, any}
+  @spec maybe_send_batch(Payload.t()) :: batch_result()
   def maybe_send_batch(payload), do: maybe_send_batch(payload, batch_size())
 
   @doc false
-  @spec maybe_send_batch(Payload.t(), pos_integer()) :: {:ok, Payload.t()} | {:error, any}
+  @spec maybe_send_batch(Payload.t(), pos_integer()) :: batch_result()
   def maybe_send_batch(%{data_size: data_size, data: data} = payload, batch_size)
       when data_size >= batch_size do
     {this_batch, next_batch} = Enum.split(data, batch_size)
@@ -39,7 +48,8 @@ defmodule BuildkiteTestCollector.HttpTransport do
 
     case send(payload_to_send) do
       {:ok, _} -> {:ok, payload_to_return}
-      {:error, reason} -> {:error, reason}
+      {:error, {:http_status, _} = reason} -> {:error, reason, payload_to_return}
+      {:error, reason} -> {:error, reason, payload}
     end
   end
 

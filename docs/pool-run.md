@@ -9,7 +9,7 @@ leases in one of two ways:
   each lease. RSpec and pytest support this.
 - **With a new test command for each lease**, when you don't pass a command
   after `--`. bktec runs the test command configured like `bktec run` for each
-  lease and each local retry round. Jest, Playwright and pytest support this.
+  lease and each local retry round. Jest, Playwright, pytest, and Vitest support this.
 
 Both ways lease from a pool that `bktec pool plan` created, and share the same
 authentication, local and pool retries, muting, lease prefetching and fallback
@@ -61,6 +61,18 @@ generator.
 By default, `pool plan` uses `BUILDKITE_STEP_ID` as the pool key, so running it
 again in the same step, such as after a retry, reuses the same pool. Set
 `--pool-key` when one step plans several pools.
+
+### Use the dedicated Test Scheduler endpoint
+
+To opt in, set `BUILDKITE_TEST_SCHEDULER_BASE_URL=https://test-scheduler.api.buildkite.com`
+for both `pool plan` and the worker steps, or pass
+`--scheduler-base-url https://test-scheduler.api.buildkite.com` to each command.
+If your network restricts outbound HTTPS, allow this hostname in addition to
+the existing Test Engine hosts. Analytics and uploads use their existing URLs,
+and the OIDC audience remains the existing suite URL.
+
+To roll back, remove the setting from both steps. With no override, Scheduler
+requests use the Buildkite API base URL as before.
 
 ## Run tests in one persistent runner
 
@@ -121,6 +133,7 @@ its guide:
 - [Jest](./jest.md#run-tests-from-a-test-scheduler-pool)
 - [Playwright](./playwright.md#run-tests-from-a-test-scheduler-pool)
 - [pytest](./pytest.md#run-tests-from-a-test-scheduler-pool)
+- [Vitest](./vitest.md#run-tests-from-a-test-scheduler-pool)
 
 Test results are uploaded as they are with `bktec run`. A
 [Buildkite test collector](https://buildkite.com/docs/test-engine/test-collection)
@@ -188,16 +201,20 @@ to finish before they lease.
 | `--pool-lease-cost` | unset | Requested cost budget for each lease as `<dimension>=<budget>`; unset uses the Scheduler default. |
 | `--pool-lease-max-attempts` | `0` | Requested maximum attempts per lease; `0` uses the Scheduler default. |
 | `--pool-retry-count` | `0` | Retry failed or errored entries through the Scheduler, rerunning the whole entry. |
+| `--runner-count` | `1` | pytest only: size jobs with `--max-parallelism` for this many runners per `pool run` job; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 
 `pool run` takes these options:
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `--pool-id` | required | The ID of the pool created by `bktec pool plan`. |
+| `--pool-lease-ttl-seconds` | `180` | Seconds a lease stays active without a successful heartbeat (1–600). See [Choose a lease lifetime](#choose-a-lease-lifetime). |
 | `--pool-fallback` | `false` | Run this job's share of a local split instead of leasing. `pool plan` sets `BUILDKITE_TEST_ENGINE_POOL_FALLBACK=true` when it falls back. |
 | `--local-retry-count` | `0` | Retry failed, unmuted tests locally before reporting the Scheduler attempt. |
+| `--runner-count` | `1` | pytest persistent runner only: start this many runners in the job, each leasing its own tests; see [Use several CPUs in one job](./pytest.md#use-several-cpus-in-one-job). Also `BUILDKITE_TEST_ENGINE_RUNNER_COUNT`. |
 | `--runner-startup-timeout` | `1m` | Persistent runner only: wait for the runner to become ready. |
 | `--runner-batch-timeout` | `10m` | Persistent runner only: allow a batch to run and submit its report. |
+| `--runner-max-result-mib` | `128` | Persistent runner only: the largest batch report the runner may submit, in MiB. A larger report errors the run with its batch ID and size. bktest holds about three to four times the report's size in memory while reading it. Also `BUILDKITE_TEST_ENGINE_RUNNER_MAX_RESULT_MIB`. |
 | `--runner-shutdown-timeout` | `1m30s` | Persistent runner only: allow the runner to exit and flush the test collector. |
 
 Without a persistent runner, `pool run` also accepts the test runner and upload
@@ -216,6 +233,29 @@ bktec pool plan --pool-lease-cost duration_p90_ms=120000 --suite-slug my-suite -
 The deprecated `--pool-lease-duration-ms <ms>` (env:
 `BUILDKITE_TEST_ENGINE_POOL_LEASE_DURATION_MS`) is the same as
 `--pool-lease-cost duration_p50_ms=<ms>`.
+
+## Choose a lease lifetime
+
+By default, a lease expires three minutes after a worker acquires it or last
+renews it. `bktest` sends heartbeats while tests run, so a slow test can run
+longer than three minutes. The TTL doesn't change the batch timeout or how
+much work fits in a lease.
+
+A shorter TTL lets another worker pick up tests sooner if an agent disappears.
+If a network outage or a paused worker prevents renewal, the scheduler can
+reject late results and another worker may run the same tests again.
+
+For workers that experience long interruptions, restore the previous ten-minute
+TTL by setting this on the **worker step**, not the planning step:
+
+```yaml
+env:
+  BUILDKITE_TEST_ENGINE_POOL_LEASE_TTL_SECONDS: "600"
+```
+
+Alternatively, add `--pool-lease-ttl-seconds 600` to `bktest pool run` before
+any `--` separator. The flag overrides the environment variable. Both accept
+whole seconds from 1 to 600. Values below 180 cause more frequent heartbeats.
 
 ## Authentication
 
@@ -260,11 +300,21 @@ once the pool is consumed. This requires the server's job failure API and
 `BUILDKITE_JOB_ID` (or `--job-id`).
 
 Retrying a Buildkite job while its pool is still running joins normal leasing.
-Once the pool is consumed, a retried job does not start a runner or rerun tests.
-It checks its own failure participation, not the pool's attempt totals: jobs
-that contributed to a terminal failure exit with status 1, and jobs with no
-terminal failures exit successfully without running tests. Rebuild to rerun
-failed tests after the pool finishes.
+Once the pool is consumed, a retried job reruns the failed tests that the jobs
+it retries contributed to, as new attempts on the same pool. A passing rerun
+turns the failed entry into a passed one, so the pool's result turns green.
+The retried job then waits until the pool is consumed again, because another
+job's retry may still recover an entry, and checks its own failure
+participation: it exits with status 1 while it or a job it retries still
+contributes to a failed entry. A retried job with nothing to rerun doesn't
+start a runner. Rerunning failures requires Test Scheduler job retry support
+on the server, and is available until 30 minutes before the pool expires or
+the end of its retry window, whichever is earlier.
+
+When the server or pool doesn't support job retries, or the retry window has
+closed, a retried job doesn't rerun tests after the pool is consumed. It checks
+its own failure participation instead, not the pool's attempt totals. Rebuild
+to rerun failed tests in that case.
 
 In-job retries with `--local-retry-count` and Scheduler retries with
 `--pool-retry-count` are unchanged.

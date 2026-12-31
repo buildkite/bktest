@@ -3,6 +3,8 @@ package runner
 import (
 	"slices"
 	"testing"
+
+	"github.com/buildkite/bktest/v3/internal/runnerplugin"
 )
 
 func TestSupportedFeatures_SplitBySelectorSupportedRunners(t *testing.T) {
@@ -22,7 +24,7 @@ func TestSupportedFeatures_SplitBySelectorSupportedRunners(t *testing.T) {
 	jest := NewJest(runnerConfig)
 	playwright := NewPlaywright(runnerConfig)
 	cypress := NewCypress(runnerConfig)
-	pytest := NewPytest(runnerConfig)
+	pytest := newPytest(t, runnerConfig)
 	gotest := NewGoTest(runnerConfig)
 	cucumber := NewCucumber(runnerConfig)
 	vitest := NewVitest(runnerConfig)
@@ -71,20 +73,20 @@ func TestSupportedFeatures_SplitByExampleRequiresExampleDiscoverer(t *testing.T)
 		t.Fatalf("NewCustom() error = %v", err)
 	}
 
-	runners := []TestRunner{
+	runners := []*PluginRunner{
 		custom,
 		NewRspec(runnerConfig),
 		NewJest(runnerConfig),
 		NewPlaywright(runnerConfig),
 		NewCypress(runnerConfig),
-		NewPytest(runnerConfig),
+		newPytest(t, runnerConfig),
 		NewGoTest(runnerConfig),
 		NewCucumber(runnerConfig),
 		NewVitest(runnerConfig),
 	}
 
 	for _, testRunner := range runners {
-		_, implementsExampleDiscovery := testRunner.(ExampleDiscoverer)
+		_, implementsExampleDiscovery := testRunner.newHandler().(runnerplugin.ExampleDiscoverer)
 		if got := testRunner.SupportedFeatures().SplitByExample; got != implementsExampleDiscovery {
 			t.Errorf("%s SplitByExample = %v, implements ExampleDiscoverer = %v", testRunner.Name(), got, implementsExampleDiscovery)
 		}

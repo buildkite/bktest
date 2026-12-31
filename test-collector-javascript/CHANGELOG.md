@@ -3,6 +3,23 @@
 ## Unreleased
 
 - Playwright: report expected failures as passed, and report tests expected to be skipped that do not skip as unknown.
+- Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
+- Jest: track local modules referenced in Jest config as test dependencies.
+- ⚠️ **BREAKING:** Jest: record dependencies when `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1` instead of `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Use it with bktest 3.11.0 or later, which uploads the records.
+
+## 1.17.0
+
+- Add a marker for each failed test execution so you can jump to it in job logs that support program status.
+- Jest: add experimental [dependency recording](README.md#jest), disabled by default. Recording stays local and does not enable dependency-based test selection.
+
+## 1.16.3
+
+- Require axios 1.20.0 or later. To also get follow-redirects 1.16.2 or later, update axios to 1.22.0 or later in your lockfile.
+
+## 1.16.2
+
+- Jest and Vitest 3+: stop uploading the tests `--testNamePattern` filtered out, which were recorded as skipped although they didn't run. This fixes extra skipped executions when bktest retries failed tests.
+- Redact upload credentials from debug output while keeping test upload details and HTTP status visible. Upload error messages show the HTTP status without the response body.
 
 ## 1.16.1
 

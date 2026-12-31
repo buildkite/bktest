@@ -43,6 +43,7 @@ extern crate rand;
 mod api;
 mod input;
 mod payload;
+mod program_status;
 mod run_env;
 
 use payload::Payload;
@@ -77,24 +78,30 @@ fn main() {
         }
     }
 
-    let stdin = std::io::stdin();
-    let stdin = stdin.lock();
+    let mut payload = RuntimeEnvironment::detect().map(Payload::new);
+    if payload.is_none() {
+        eprintln!("Unable to detect CI environment.  No analytics will be sent.");
+    }
+    let report = program_status::enabled();
 
-    if let Some(run_env) = RuntimeEnvironment::detect() {
-        let mut payload = Payload::new(run_env);
-
-        for line in stdin.lines().map_while(Result::ok) {
-            input::parse_line(&line, &mut payload);
-            println!("{}", line);
+    for line in stdin().lock().lines().map_while(Result::ok) {
+        println!("{}", line);
+        if payload.is_none() && !report {
+            continue;
         }
+        if let Some(event) = input::parse_line(&line) {
+            if report {
+                program_status::report_failure(&event);
+            }
+            if let Some(payload) = &mut payload {
+                payload.push(event);
+            }
+        }
+    }
 
+    if let Some(payload) = payload {
         for payload in payload.batchify(BATCH_SIZE) {
             api::submit(payload, ENDPOINT);
-        }
-    } else {
-        eprintln!("Unable to detect CI environment.  No analytics will be sent.");
-        for line in stdin.lines().map_while(Result::ok) {
-            println!("{}", line)
         }
     }
 }

@@ -32,12 +32,18 @@ func printRow(runners []runner.TestRunner, featureName string, featureValueFunc 
 
 func main() {
 	runnerConfig := runner.RunnerConfig{
-		TestCommand: "foo",
+		TestCommand:     "foo",
+		TestFilePattern: "**/*",
 	}
 
-	// NewCustom() method signature is incompatible with the other runners,
-	// drop the second return value
-	custom, _ := runner.NewCustom(runnerConfig)
+	custom, err := runner.NewCustom(runnerConfig)
+	if err != nil {
+		panic(err)
+	}
+	pytest, err := runner.NewPytest(runnerConfig)
+	if err != nil {
+		panic(err)
+	}
 
 	runners := []runner.TestRunner{
 		runner.NewRspec(runnerConfig),
@@ -45,7 +51,7 @@ func main() {
 		runner.NewVitest(runnerConfig),
 		runner.NewPlaywright(runnerConfig),
 		runner.NewCypress(runnerConfig),
-		runner.NewPytest(runnerConfig),
+		pytest,
 		runner.NewGoTest(runnerConfig),
 		runner.NewCucumber(runnerConfig),
 		custom,
@@ -65,13 +71,13 @@ func main() {
 
 	printRow(
 		runners,
-		"[Selector-based test splitting](https://github.com/buildkite/test-engine-client/blob/main/README.md#selector-based-test-splitting)",
+		"[Selector-based test splitting](#selector-based-test-splitting)",
 		func(r runner.TestRunner) bool { return r.SupportedFeatures().SplitBySelector },
 	)
 
 	printRow(
 		runners,
-		"[Split slow files by individual test example](https://github.com/buildkite/test-engine-client/blob/main/docs/rspec.md#split-slow-files-by-individual-test-example)",
+		"[Split slow files by individual test example](./docs/rspec.md#split-slow-files-by-individual-test-example)",
 		func(r runner.TestRunner) bool { return r.SupportedFeatures().SplitByExample },
 	)
 

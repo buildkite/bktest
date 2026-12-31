@@ -29,6 +29,7 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = Gem::Requirement.new(">= 3.0.0")
 
   spec.add_dependency "concurrent-ruby"
+  spec.add_dependency "logger"
 
   spec.add_development_dependency "activesupport", ">= 4.2"
   spec.add_development_dependency "cucumber", '~> 9.0'

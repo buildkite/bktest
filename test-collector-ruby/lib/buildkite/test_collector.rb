@@ -24,6 +24,7 @@ require_relative "test_collector/trace"
 require_relative "test_collector/tracer"
 require_relative "test_collector/session"
 require_relative "test_collector/uuid"
+require_relative "test_collector/program_status"
 require_relative "test_collector/otel"
 
 module Buildkite

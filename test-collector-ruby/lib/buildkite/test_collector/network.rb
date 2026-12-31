@@ -44,8 +44,8 @@ module Buildkite::TestCollector
     end
 
     module WebMockPatch
-      def response_for_request(request_signature)
-        response_from_webmock = super
+      def response_for_request(...)
+        response_from_webmock = super(...)
 
         if response_from_webmock && tracer = Buildkite::TestCollector::Uploader.tracer
           tracer.current_span.detail.merge!(stubbed: "webmock")

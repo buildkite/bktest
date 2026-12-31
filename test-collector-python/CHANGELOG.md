@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+## 1.11.0
+
+- Jump to each failed pytest attempt in Buildkite job logs when program
+  status markers are enabled, even if a retry passes. When `bktest` supplies
+  an invocation ID, the failures take precedence over that command’s summary.
+- `buildkite-pytest` provides pytest-xdist's `worker_id` fixture and a
+  separate pytest-django test database for each runner started by
+  `bktest pool run --runner-count`. It now names `--dist` and `--tx` as
+  well as `-n` when rejecting xdist distribution.
+
+## 1.10.1
+
+- Fix `buildkite-pytest` on pytest 9.1 and later, where tests in batches after
+  the first could not find fixtures from a `conftest.py` in their directory.
+
 ## 1.10.0
 
 - Promote `1.10.0b1` to a stable package release with no collector runtime

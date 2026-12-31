@@ -7,6 +7,7 @@ import com.buildkite.test.collector.android.util.logger.LoggerFactory
 import org.junit.runner.Description
 import org.junit.runner.notification.Failure
 import org.junit.runner.notification.RunListener
+import java.io.File
 
 /**
  * Collects and uploads instrumented test results to Buildkite's Test Analytics service.
@@ -42,7 +43,9 @@ class InstrumentedTestCollector : RunListener() {
                 uploadTags = uploadTags,
                 logger = logger
             ),
-            testObserver = BuildkiteTestObserver()
+            testObserver = BuildkiteTestObserver(),
+            outputDirectory = arguments.getString("additionalTestOutputDir")?.let { File(it) },
+            runId = arguments.getString("BUILDKITE_PROGRAM_STATUS_RUN")
         )
     }
 

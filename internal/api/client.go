@@ -25,6 +25,8 @@ type Client struct {
 	OrganizationSlug string
 	ServerBaseURL    string
 	UploadBaseURL    string
+	schedulerBaseURL string
+	leaseTTLSeconds  int
 	httpClient       *http.Client
 }
 
@@ -38,6 +40,8 @@ type ClientConfig struct {
 	UploadBaseURL    string
 	OrganizationSlug string
 	ServerBaseURL    string
+	SchedulerBaseURL string
+	LeaseTTLSeconds  int
 }
 
 // authTransport is a middleware for the HTTP client.
@@ -82,6 +86,8 @@ func NewClient(cfg ClientConfig) *Client {
 		OrganizationSlug: cfg.OrganizationSlug,
 		ServerBaseURL:    cfg.ServerBaseURL,
 		UploadBaseURL:    cfg.UploadBaseURL,
+		schedulerBaseURL: cfg.SchedulerBaseURL,
+		leaseTTLSeconds:  cfg.LeaseTTLSeconds,
 		httpClient:       httpClient,
 	}
 }
@@ -368,7 +374,7 @@ func (c *Client) doJSONWithRetry(ctx context.Context, reqOptions httpRequest, v 
 	if v != nil && len(responseBody) > 0 {
 		err = json.Unmarshal(responseBody, v)
 		if err != nil {
-			return nil, fmt.Errorf("parsing response: %w", err)
+			return resp, fmt.Errorf("parsing response: %w", err)
 		}
 	}
 

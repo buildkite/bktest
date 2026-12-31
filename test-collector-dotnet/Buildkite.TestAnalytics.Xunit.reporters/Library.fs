@@ -17,10 +17,13 @@ module Sink =
 
   /// Implements the required <c>IMessageSink</c> and <c>IRunnerReporter</c>
   /// interfaces.
-  type Collector(payload: Payload.Payload option) =
+  type Collector internal (payload: Payload.Payload option, report, submit) =
     let mutable isEnvironmentallyEnabled = Option.isSome(payload)
     let mutable payload = payload.Value
     let mutable inFlight: Map<string, TestData.Test> = Map []
+
+    new(payload: Payload.Payload option) =
+      Collector(payload, ProgramStatus.failure, fun data -> Api.submit(data, None))
 
     new() =
       Collector(Payload.Init(None))
@@ -62,6 +65,8 @@ module Sink =
                 let testData = TestData.Failed(testData, failureReason)
                 let testData = TestData.WithDuration(testData, Timing.fromSeconds(duration))
                 payload <- Payload.AddTestResult(payload, testData)
+                let reason = test.ExceptionTypes |> Array.tryHead |> Option.defaultValue "Test failed"
+                report test.Test.DisplayName reason testData.Location
             ()
           | :? Sdk.TestSkipped as test ->
             let maybeTestData = Map.tryFind test.TestCase.UniqueID inFlight
@@ -72,7 +77,7 @@ module Sink =
                 payload <- Payload.AddTestResult(payload, testData)
             ()
           | :? TestAssemblyExecutionFinished ->
-            let _ = Api.submit(payload, None)
+            submit payload
             ()
           | _ -> ()
 

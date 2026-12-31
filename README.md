@@ -62,7 +62,7 @@ ingested.** Test-result spans count as normal test executions.
 | Rust / [libtest / cargo test](test-collector-rust/README.md) | Yes | Not supported | Not supported | Not supported | No collector API |
 
 For test splitting, automatic retries, muting and skipping, see
-[bktec's runner support table](https://github.com/buildkite/test-engine-client#supported-runners-and-features).
+[bktest's runner feature table](#cli-runner-features).
 Those are execution features, separate from collector support here.
 
 When changing runner support or submission behavior, update this table and
@@ -103,19 +103,22 @@ the LICENSE file in its directory.
 
 ### Working in Amp orbs
 
-[`.agents/setup`](.agents/setup) prepares Debian 12 Linux orbs with the
-toolchains and dependencies for all eight collectors. Amp snapshots that
-environment so fresh orbs can reuse it; a stale snapshot reruns the
-idempotent setup using its existing caches. The initial download can take
-several minutes. [`.agents/resume`](.agents/resume) intentionally does no
-work: local tests need no authentication or backing services.
+On Debian 12 and 13 Linux orbs, [`.agents/setup`](.agents/setup) installs
+system packages and toolchains, then installs dependencies for JavaScript
+(including Chromium and Cypress), Python, Ruby, Rust and .NET in parallel.
+Amp snapshots them for reuse.
+
+Before testing Android, Elixir or Swift, run `.agents/setup-collector android`,
+`.agents/setup-collector elixir` or `.agents/setup-collector swift` from the
+repository root. Each command installs dependencies for just that collector.
 
 Orb-only versions are in [`.agents/mise.toml`](.agents/mise.toml), based on
-the collectors' pins and CI versions. Setup installs prebuilt toolchains
-and adds a checkout-scoped login-shell hook, so agents and supervised
-services receive the same environment. This does not change local developer
-defaults or replace the CI compatibility matrices. Keep the orb versions in
-sync when changing a collector's toolchain requirements.
+the collectors' pins and CI versions. Setup installs prebuilt toolchains;
+[`.agents/resume`](.agents/resume) restores the login-shell hook that activates
+them because shared snapshots do not preserve it. Agents and supervised services
+receive the same environment. This does not change local developer defaults
+or replace the CI compatibility matrices. Keep the orb versions in sync when
+changing a collector's toolchain requirements.
 
 Run these commands from the corresponding collector directory:
 
@@ -130,10 +133,10 @@ Run these commands from the corresponding collector directory:
 | Swift | `swift test --parallel --jobs 2` |
 | Android | `support/scripts/lint && support/scripts/sdk-unit-tests` |
 
-JavaScript includes Chromium and Cypress. Android includes JDK 17, SDK 34,
-and SDK test/lint dependencies, but not an emulator or the example app's
-published collector dependency. Setup accepts the Android SDK licenses;
-running instrumented tests still requires a device or emulator. Swift's
+The orb includes JDK 17. `.agents/setup-collector android` accepts the Android
+SDK licenses and installs SDK 34 and test/lint dependencies. It skips the
+example app's published collector dependency. Instrumented tests still
+require a device or emulator. Swift's
 Linux tests work here; Apple-platform builds still require macOS/Xcode.
 
 No staff-only endpoints, credentials, registry logins, or release actions
@@ -141,14 +144,15 @@ are part of setup. Keep any credentials for real uploads or releases in
 Amp secrets, not committed files or snapshot-time authentication. Follow
 [RELEASING.md](RELEASING.md) for publishing.
 
-To refresh dependencies after editing manifests, rerun `.agents/setup`
-from the repository root. The npm cache key includes all workspace
+After editing manifests, rerun `.agents/setup-collector <name>` from the
+repository root. Use the lowercase collector name (`dotnet` for .NET).
+The npm cache key includes all workspace
 manifests, the lockfile, and Node/npm versions. If `node_modules` was
 manually damaged, remove `test-collector-javascript/node_modules/.orb-dependencies`
-before rerunning setup to force a clean install. Other collectors use
-their package managers' normal cache checks. To verify lifecycle changes,
-run `bash -n .agents/setup .agents/resume`, time setup twice, and check
-tool availability in a new login shell rather than sourcing the profile.
+before rerunning `.agents/setup-collector javascript` to force a clean install.
+Other collectors use their package managers' normal cache checks. To verify
+lifecycle changes, syntax-check all three scripts, time setup twice, and check
+tool availability in a new login shell after resume rather than sourcing the profile.
 
 ## Test Engine CLI
 
@@ -244,8 +248,8 @@ Splitting quality depends on the timing data available for the suite. First runs
 
 | Feature | RSpec | Jest | Vitest | Playwright | Cypress | pytest | gotest | Cucumber | Custom test runner |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [Selector-based test splitting](https://github.com/buildkite/test-engine-client/blob/main/README.md#selector-based-test-splitting) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| [Split slow files by individual test example](https://github.com/buildkite/test-engine-client/blob/main/docs/rspec.md#split-slow-files-by-individual-test-example) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ | ❌ |
+| [Selector-based test splitting](#selector-based-test-splitting) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| [Split slow files by individual test example](./docs/rspec.md#split-slow-files-by-individual-test-example) | ✅ | ❌ | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ | ❌ |
 | Filter test files | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Filter tests by tag | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
 | Automatically retry failed test | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
@@ -802,6 +806,8 @@ bktec run --selection-strategy random --selection-param sample_rate=0.25
 The sample is fixed per plan identifier, so every node in a step runs the same
 sample. If no tests are sampled, bktec runs nothing and the job passes.
 
+See [how to set up Jest result-history selection](./docs/jest.md#skip-jest-files-that-already-passed).
+
 #### Git metadata
 
 When a selection strategy is set, `plan`, `run` and `pool` also collect git
@@ -812,6 +818,10 @@ includes:
 - diff data against the merge base with the base branch: files changed,
   numstat, and the **full `git diff`**, which contains your source changes
 - context fields (branch name, base branch, pipeline slug, build UUID)
+
+With `--selection-strategy result_history`, `bktest run` and `bktest plan`
+collect commit and context fields but skip all diff data. They send dependency
+fingerprints even when you opt out of Git metadata collection.
 
 To opt out, for example because of large diffs, request size, or not wanting
 to send source diffs, pass `--collect-git-metadata=false` or set:
@@ -867,6 +877,12 @@ You can also find example configurations and usage instructions for each test ru
 ### Debugging
 
 To enable debug mode, set the `BUILDKITE_TEST_ENGINE_DEBUG_ENABLED` environment variable to `true`. This will print detailed output to assist in debugging bktec.
+
+### Terminal status
+
+In a terminal, `bktest` reports whether it's working, done, or failed with the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status), so terminals that support it can show it, such as in a tab. A failure includes a short summary, such as `3 failed, 120 passed`. Reports are off in CI and when stderr isn't a terminal. Set `BUILDKITE_PROGRAM_STATUS=false` to turn them off, or `true` to always send them.
+
+When reporting is enabled, each test run gets a unique record, such as `bktest/run/<run-id>`. `bktest` passes the full record ID to test processes as `BKTEST_PROGRAM_STATUS_PARENT_ID` so collectors can group individual failures under the right run.
 
 ### Possible exit statuses
 

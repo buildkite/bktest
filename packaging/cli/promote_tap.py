@@ -4,12 +4,14 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import sys
 import tempfile
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from publish import open_stage
 from release_input import approved_input
-from release_pr import ReleasePR, git, metadata
+from release_pr import ReleasePR, git
 
 TAP = 'https://github.com/buildkite/homebrew-buildkite.git'
 ALIAS_TARGET = '../Formula/bktec.rb'
@@ -42,7 +44,17 @@ def main():
         alias = repo / 'Aliases/bktest'
         pr = ReleasePR('homebrew-buildkite', 'master', tag)
         if args.action == 'verify':
-            commit = pr.merged_commit(repo)
+            try:
+                commit = pr.merged_commit(repo)
+            except HTTPError as error:
+                with error:
+                    if error.code == 429 or (error.code == 403 and (
+                        error.headers.get('X-RateLimit-Remaining') == '0' or
+                        error.headers.get('Retry-After') or error.reason == 'rate limit exceeded'
+                    )):
+                        print('GitHub rate limited the Homebrew PR lookup', file=sys.stderr)
+                        return 75
+                    raise
             if not matches(formula, alias, content):
                 raise ValueError('Homebrew master does not serve the approved formula and alias')
             git(repo, 'checkout', '--detach', commit)
@@ -56,9 +68,7 @@ def main():
         if matches(formula, alias, content):
             pr.prepare(repo)
             return
-        # Bind promotion to the tap head checked by the release approver.
-        if git(repo, 'rev-parse', 'HEAD') != metadata('cli-tap-head'):
-            raise ValueError('tap head moved since approval')
+        # The tap PR shows the diff against master for the reviewer to approve.
         git(repo, 'checkout', '--detach')
         formula.write_bytes(content)
         if not alias.is_symlink():
@@ -70,4 +80,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -23,6 +23,7 @@ import (
 	"github.com/buildkite/bktest/v3/internal/runner"
 	"github.com/buildkite/bktest/v3/internal/version"
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrintPlanningSummaryConcise(t *testing.T) {
@@ -644,6 +645,54 @@ called with testtemplate.yml
 	}
 }
 
+const planWithNullTask = `{"identifier":"server-id","parallelism":2,"tasks":{"0":{"tests":[{"path":"apple"}]},"1":null}}`
+const planWithoutParallelism = `{"identifier":"server-id","tasks":{"0":{"tests":[{"path":"apple"}]}},"selection":{"applied":true,"strategy":"manual","selected_count":1}}`
+
+func TestPlan_InvalidPlanStructure(t *testing.T) {
+	for name, response := range map[string]string{
+		"null-task": planWithNullTask, "missing-parallelism": planWithoutParallelism,
+	} {
+		t.Run(name, func(t *testing.T) {
+			svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/filter_tests") {
+					w.Write([]byte(`{"tests":[]}`))
+					return
+				}
+				w.Write([]byte(response))
+			}))
+			defer svr.Close()
+
+			cfg := getConfig()
+			cfg.ServerBaseURL = svr.URL
+			cfg.Identifier = "local-id"
+			cfg.MaxParallelism = 7
+			cfg.PlanOut = "-"
+			require.NoError(t, cfg.ValidateForPlan())
+
+			t.Run("pipeline-upload", func(t *testing.T) {
+				var buf bytes.Buffer
+				setPlanWriter(t, &buf)
+				setPipelineUploadCommand(t, "echo", "called with")
+				getStderr := captureStderr(t)
+				require.NoError(t, Plan(t.Context(), cfg, "", PlanOutputPipelineUpload, "testtemplate.yml"))
+				require.Contains(t, getStderr(), "Falling back to non-intelligent splitting")
+				require.Equal(t, "Executing buildkite-agent pipeline upload with BUILDKITE_TEST_ENGINE_PLAN_IDENTIFIER=local-id BUILDKITE_TEST_ENGINE_PARALLELISM=7\ncalled with testtemplate.yml\n", buf.String())
+			})
+
+			t.Run("plan-out", func(t *testing.T) {
+				var buf bytes.Buffer
+				setPlanWriter(t, &buf)
+				getStderr := captureStderr(t)
+				require.NoError(t, Plan(t.Context(), cfg, "", PlanOutputPlanOut, ""))
+				stderr := getStderr()
+				require.JSONEq(t, response, buf.String())
+				require.Contains(t, stderr, "returned an invalid plan")
+				require.NotContains(t, stderr, "Falling back to non-intelligent splitting")
+			})
+		})
+	}
+}
+
 // Plan()'s parallelism-0 guard must not run buildkite-agent for a
 // --pipeline-upload plan with parallelism 0. ValidateForPlan now rejects the
 // both-unset config that produces this fallback, so the guard is defence in
@@ -967,7 +1016,7 @@ func TestGitMetadataCollectionGate(t *testing.T) {
 		},
 		"run": func(t *testing.T, cfg *config.Config) error {
 			client := api.NewClient(api.ClientConfig{ServerBaseURL: cfg.ServerBaseURL, OrganizationSlug: cfg.OrganizationSlug})
-			_, _, err := fetchOrCreateTestPlan(context.Background(), client, cfg, []string{"apple"}, runner.Rspec{})
+			_, _, err := fetchOrCreateTestPlan(context.Background(), client, cfg, []string{"apple"}, runner.NewRspec(runner.RunnerConfig{}))
 			return err
 		},
 		"pool": func(t *testing.T, cfg *config.Config) error {

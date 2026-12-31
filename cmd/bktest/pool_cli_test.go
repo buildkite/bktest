@@ -57,6 +57,36 @@ func TestPoolPlanCLILeaseOptions(t *testing.T) {
 	require.Equal(t, 25, cfg.PoolLeaseMaxAttempts, "the flag overrides the environment")
 }
 
+func TestPoolRunLeaseTTL(t *testing.T) {
+	t.Cleanup(func() { cfg = config.New() })
+	for _, tc := range []struct {
+		env  string
+		args []string
+		want int
+	}{
+		{"", nil, 180},
+		{"600", nil, 600},
+		{"600", []string{"--pool-lease-ttl-seconds", "1"}, 1},
+		{"0", nil, 0},
+		{"", []string{"--pool-lease-ttl-seconds", "601"}, 0},
+	} {
+		cfg = config.New()
+		t.Setenv("BUILDKITE_TEST_ENGINE_POOL_LEASE_TTL_SECONDS", tc.env)
+		cmd := &cli.Command{Name: "run", Flags: poolRunCommandFlags(), Action: func(_ context.Context, _ *cli.Command) error {
+			cfg.PoolID, cfg.OrganizationSlug, cfg.SuiteSlug, cfg.TestRunner = "pool", "org", "suite", "rspec"
+			cfg.AccessToken, cfg.OIDC = "header.payload.signature", false
+			return cfg.ValidateForPoolExec()
+		}}
+		err := cmd.Run(context.Background(), append([]string{"run"}, tc.args...))
+		if tc.want == 0 {
+			require.ErrorContains(t, err, "pool-lease-ttl-seconds")
+		} else {
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.PoolLeaseTTLSeconds)
+		}
+	}
+}
+
 func TestPoolPlanCLIBindsPoolRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -105,8 +135,10 @@ func TestPoolPlanCLIAuthentication(t *testing.T) {
 	for _, tc := range []struct {
 		name, envToken, wantToken string
 		args                      []string
+		dedicatedScheduler        bool
 	}{
 		{name: "ordinary API token falls back to agent OIDC", envToken: "ordinary-api-token", wantToken: "claimed-oidc-token"},
+		{name: "dedicated Scheduler keeps the suite audience", envToken: "ordinary-api-token", wantToken: "claimed-oidc-token", dedicatedScheduler: true},
 		{name: "provided OIDC from environment", envToken: "header.payload.signature", wantToken: "header.payload.signature"},
 		{name: "provided OIDC flag without agent minting", envToken: "ordinary-api-token", wantToken: "flag.payload.signature", args: []string{"--access-token", "flag.payload.signature", "--no-oidc"}},
 	} {
@@ -114,25 +146,41 @@ func TestPoolPlanCLIAuthentication(t *testing.T) {
 			cfg = config.New()
 			t.Cleanup(func() { cfg = config.New() })
 			requests := make(chan string, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v2/organizations/acme/test-scheduler/pools/plan" {
+			analytics := make(chan struct{}, 1)
+			planPool := func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/v2/organizations/acme/test-scheduler/pools/plan" {
 					requests <- r.Header.Get("Authorization")
 					w.WriteHeader(http.StatusAccepted)
 					io.WriteString(w, `{"id":"pool-1","state":"planning"}`)
 					return
 				}
+				t.Errorf("unexpected Scheduler request %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v2/analytics/organizations/acme/suites/suite/test_plan/filter_tests" {
+					analytics <- struct{}{}
 					io.WriteString(w, `{"tests":[]}`)
 					return
 				}
-				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-				w.WriteHeader(http.StatusNotFound)
+				if tc.dedicatedScheduler {
+					t.Errorf("Scheduler request went to the shared API: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				planPool(w, r)
 			}))
 			defer server.Close()
+			t.Setenv("BUILDKITE_TEST_SCHEDULER_BASE_URL", "")
+			if tc.dedicatedScheduler {
+				scheduler := httptest.NewServer(http.HandlerFunc(planPool))
+				defer scheduler.Close()
+				t.Setenv("BUILDKITE_TEST_SCHEDULER_BASE_URL", scheduler.URL+"/")
+			}
 			list := filepath.Join(t.TempDir(), "files")
 			require.NoError(t, os.WriteFile(list, []byte("spec/a_spec.rb\n"), 0600))
 			agent := filepath.Join(t.TempDir(), "agent")
-			require.NoError(t, os.WriteFile(agent, []byte("#!/bin/sh\nprintf 'claimed-oidc-token'\n"), 0700))
+			require.NoError(t, os.WriteFile(agent, []byte("#!/bin/sh\n[ \"$4\" = \""+server.URL+"/v2/analytics/organizations/acme/suites/suite\" ] || exit 1\nprintf 'claimed-oidc-token'\n"), 0700))
 			t.Setenv("BUILDKITE_TEST_ENGINE_API_ACCESS_TOKEN", tc.envToken)
 			t.Setenv("BUILDKITE_TEST_ENGINE_BASE_URL", server.URL)
 			t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "acme")
@@ -148,7 +196,13 @@ func TestPoolPlanCLIAuthentication(t *testing.T) {
 			cmd := &cli.Command{Name: "bktec", Commands: []*cli.Command{{Name: "pool", Commands: []*cli.Command{&planCmd}}}}
 			args := append([]string{"bktec", "pool", "plan", "--json", "--files", list, "--buildkite-agent-command", agent}, tc.args...)
 			require.NoError(t, cmd.Run(context.Background(), args))
-			require.Equal(t, "Bearer "+tc.wantToken, <-requests)
+			select {
+			case got := <-requests:
+				require.Equal(t, "Bearer "+tc.wantToken, got)
+			default:
+				t.Fatal("pool plan did not send a Scheduler request")
+			}
+			require.Len(t, analytics, 1, "planning still uses the shared API to filter tests")
 		})
 	}
 }

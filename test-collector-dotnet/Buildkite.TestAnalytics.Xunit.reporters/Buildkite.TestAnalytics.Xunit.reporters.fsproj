@@ -7,6 +7,7 @@
     <Description>The official .NET adapter for Buildkite Test Analytics which collects information about your tests: XUnit integration</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+    <BuildProjectReferences Condition="'$(NoBuild)' == 'true'">false</BuildProjectReferences>
     <PackageId>Buildkite.TestAnalytics.Xunit.reporters</PackageId>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/buildkite/test-collector-dotnet</PackageProjectUrl>
@@ -15,11 +16,13 @@
     <RepositoryUrl>https://github.com/buildkite/test-collector-dotnet</RepositoryUrl>
     <RespositoryType>git</RespositoryType>
     <TargetFramework>net9.0</TargetFramework>
-    <Version>0.1.4</Version>
+    <Version>0.2.0</Version>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Buildkite.TestAnalytics.Tests" />
+    <Compile Include="ProgramStatus.fs" />
     <Compile Include="Library.fs" />
   </ItemGroup>
 
@@ -30,6 +33,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Buildkite.TestAnalytics.Common\Buildkite.TestAnalytics.Common.fsproj" />
+    <ProjectReference Include="..\Buildkite.TestLogger\Buildkite.TestLogger.fsproj" PrivateAssets="all" />
+    <None Include="$(OutputPath)Buildkite.TestLogger.dll" Pack="true" PackagePath="lib/net9.0/" />
+    <None Include="Buildkite.TestAnalytics.Xunit.reporters.targets" Pack="true" PackagePath="build/" />
     <None Include="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 

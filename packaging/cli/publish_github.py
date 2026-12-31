@@ -5,9 +5,25 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+def release_notes(version, source):
+    changelog = subprocess.check_output(['git', 'show', f'{source}:CHANGELOG.md'], encoding='utf-8')
+    tree = f'https://github.com/buildkite/bktest/blob/{source}/'
+    sections = re.split(r'^## ', changelog, flags=re.MULTILINE)
+    for section in sections[1:]:
+        heading, _, content = section.partition('\n')
+        if re.fullmatch(rf'{re.escape(version)} - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}', heading.rstrip()):
+            if content.strip():
+                return re.sub(r'(?<=\]\()\./', tree, content.strip())
+            break
+    if '-' not in version:
+        raise ValueError(f'CHANGELOG.md at {source} needs a non-empty section for {version}')
+    return f'Release candidate. See the [changelog at this revision]({tree}CHANGELOG.md).'
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -16,7 +32,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class GitHubRelease:
-    def __init__(self, repo, legacy_source, token, *, api='https://api.github.com',
+    def __init__(self, repo, legacy_source, token, notes, *, api='https://api.github.com',
                  uploads='https://uploads.github.com'):
         if repo not in ('bktest', 'test-engine-client') or not re.fullmatch(r'[a-f0-9]{40}', legacy_source):
             raise ValueError('expected a known GitHub release destination and full legacy source SHA')
@@ -24,6 +40,7 @@ class GitHubRelease:
         self.name = f'github/buildkite/{repo}'
         self.legacy_source = legacy_source
         self.token = token
+        self.notes = notes
         self.api = api
         self.uploads = uploads
         self.prefix = f'/repos/buildkite/{repo}'
@@ -94,7 +111,8 @@ class GitHubRelease:
                 raise ValueError(f'{self.name}: legacy projection does not name the approved canonical source')
 
     def body(self, stage):
-        return (f'bktest release stage SHA-256: {stage.archive_sha256}\n'
+        return (f'{self.notes}\n\n### Build provenance\n\n'
+                f'bktest release stage SHA-256: {stage.archive_sha256}\n'
                 f'Canonical source: {stage.source}\nLegacy source: {self.legacy_source}\n')
 
     def verify_release(self, release, stage):

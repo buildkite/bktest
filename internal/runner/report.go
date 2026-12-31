@@ -1,55 +1,61 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
+	"os/exec"
+	"slices"
 
-	"github.com/buildkite/bktest/v3/internal/plan"
+	"github.com/buildkite/bktest/v3/internal/runnerplugin"
+	"github.com/buildkite/bktest/v3/internal/runners"
 )
 
-// ReportedTest is a native result mapped to a bktec test case. Parsers normalize
-// identities to match the selectors sent to the Scheduler. Selector identifies
-// the file or selector that produced the test; Location is an alternate file:line
-// identity when the runnable TestCase.Path uses a framework ID.
-type ReportedTest struct {
-	TestCase plan.TestCase
-	Status   TestStatus
-	Selector string
-	Location string
+type ReportedTest = runnerplugin.BatchTest
+type ParsedReport = runnerplugin.ParseBatchReportResponse
+
+// Persistent runners identify reports by format, independently of the
+// configured test command and the format used for uploads.
+func ParsePoolReport(format string, data []byte) (ParsedReport, runnerplugin.PoolRunner, error) {
+	for _, newHandler := range runners.Builtin {
+		h, ok := newHandler().(runnerplugin.PoolRunner)
+		if !ok {
+			continue
+		}
+		if slices.Contains(h.PoolSupport().ReportFormats, format) {
+			report, err := h.ParseBatchReport(runnerplugin.ParseBatchReportRequest{Format: format, Data: data})
+			return report, h, err
+		}
+	}
+	return ParsedReport{}, nil, fmt.Errorf("unsupported runner report format %q", format)
 }
 
-type ParsedReport struct {
-	Tests []ReportedTest
-	// ErrorsOutsideTests reports an error the report can't attribute to a file,
-	// so it applies to every test in the batch.
-	ErrorsOutsideTests bool
-	// ErroredFiles lists files that failed outside their tests, for example
-	// because they didn't load. Only those files' tests are affected.
-	ErroredFiles []string
-	// ErroredFilesStoppedRun reports that the runner ran no tests because
-	// ErroredFiles failed to load, as Playwright does. When they are all files
-	// of the batch, the batch's other tests can run again without them.
-	ErroredFilesStoppedRun bool
-	// UnselectedTests reports that the runner also runs tests outside the files
-	// it was given, such as Playwright's setup projects. Those tests are ignored
-	// unless one fails, which errors the batch.
-	UnselectedTests bool
+// CheckBatchExit rejects command failures that the native report can't explain.
+// An unreadable report errors the batch when its result is absorbed.
+func (p *PluginRunner) CheckBatchExit(data []byte, exitErr error) error {
+	if exitErr == nil {
+		return nil
+	}
+	failureCode := p.info.BatchFailureExitCode
+	var exit *exec.ExitError
+	if failureCode != 0 && errors.As(exitErr, &exit) && exit.ExitCode() != failureCode {
+		return fmt.Errorf("%s exited with %w", p.Name(), exitErr)
+	}
+	report, _, err := ParsePoolReport(p.BatchReportFormat(), data)
+	if err == nil && !report.ErrorsOutsideTests && len(report.ErroredFiles) == 0 && !slices.ContainsFunc(report.Tests, func(test ReportedTest) bool { return test.Status == TestStatusFailed }) {
+		return fmt.Errorf("%s exited with %w but reported no failed tests", p.Name(), exitErr)
+	}
+	return nil
 }
 
-// ParseNativeReport selects the runner's parser using the reported format.
-// A completed protocol envelope only means the runner produced a report.
-func ParseNativeReport(format string, data []byte) (ParsedReport, error) {
-	switch format {
-	case "rspec-json":
-		return parseRSpecBatchReport(data)
-	case "jest-json":
-		return parseJestBatchReport(data)
-	case "playwright-json":
-		return parsePlaywrightBatchReport(data)
-	case "pytest-json":
-		return parsePytestJSONBatchReport(data)
-	case "pytest-junit":
-		return parsePytestJUnitBatchReport(data)
-	default:
-		return ParsedReport{}, fmt.Errorf("unsupported runner report format %q", format)
+func (p *PluginRunner) MultiProcessRunner() (MultiProcessRunner, bool) {
+	processes, ok := p.newHandler().(MultiProcessRunner)
+	return processes, ok
+}
+
+// RecordRetryNames keeps the original suite boundaries for pool retries,
+// which don't go through Run and InterpretAttempt.
+func (p *PluginRunner) RecordRetryNames(data []byte) {
+	if h, ok := p.newHandler().(runnerplugin.RetryNameRecorder); ok {
+		_ = h.RecordRetryNames(p.info.RetryNames, data)
 	}
 }

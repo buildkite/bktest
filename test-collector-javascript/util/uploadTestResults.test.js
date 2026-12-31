@@ -88,6 +88,7 @@ describe('with token "abc" defined in reporter options', () => {
         "tags": {}
       },
       {
+        timeout: 60000,
         "headers": {
           "Authorization": "Token token=\"abc\"",
           "Content-Type": "application/json",
@@ -200,12 +201,24 @@ describe('with token "abc"', () => {
           "tags": {}
         },
         {
+          timeout: 60000,
           "headers": {
             "Authorization": "Token token=\"abc\"",
             "Content-Type": "application/json",
           }
         }
       ])
+    })
+
+    it('calls done once when one batch times out and another succeeds', async () => {
+      const done = jest.fn()
+      axios.post.mockRejectedValueOnce(new Error('timeout of 60000ms exceeded'))
+        .mockResolvedValueOnce({ status: 202 })
+
+      const results = await uploadTestResults({}, {}, Array(5001).fill('result'), {}, done)
+
+      expect(results.map(result => result.status)).toEqual(['rejected', 'fulfilled'])
+      expect(done).toHaveBeenCalledTimes(1)
     })
 
     it('does a single posts if < 5000', () => {
@@ -239,5 +252,52 @@ describe('with token "abc"', () => {
     ensureDoneBeingCalledOnce(async mockDone => {
       await uploadTestResults({}, {}, [], {}, mockDone)
     });
+  })
+})
+
+describe('output with debug enabled', () => {
+  const token = 'debug-output-secret-token'
+  const output = () => [...consoleLogSpy.mock.calls, ...consoleErrorSpy.mock.calls].flat().join('\n')
+  const failure = (message, extra) => Object.assign(new Error(message), {
+    config: { headers: { Authorization: `Token token="${token}"` } }, ...extra,
+  })
+
+  beforeEach(() => {
+    process.env.BUILDKITE_ANALYTICS_DEBUG_ENABLED = 'true'
+  })
+
+  afterEach(() => {
+    delete process.env.BUILDKITE_ANALYTICS_DEBUG_ENABLED
+  })
+
+  it('shows the upload and response status without the token', async () => {
+    axios.post.mockResolvedValue({ status: 202, data: { token } })
+
+    await uploadTestResults({ key: 'run-key' }, {}, [{ name: 'adds numbers' }], { token })
+
+    expect(output()).toContain('"name":"adds numbers"')
+    expect(output()).toContain('success response 202')
+    expect(output()).not.toContain(token)
+  })
+
+  it('shows only the result count when the results contain the token', async () => {
+    axios.post.mockResolvedValue({ status: 202, data: {} })
+
+    await uploadTestResults({}, {}, [{ failure_reason: `token is ${token}` }, {}], { token })
+
+    expect(output()).toContain('"results":2')
+    expect(output()).not.toContain(token)
+  })
+
+  it.each([
+    ['a rejected upload', failure('Request failed with status code 401', { response: { status: 401, data: { token } } }), 'error response: 401'],
+    ['an upload that could not connect', failure('connect ECONNREFUSED 127.0.0.1:1'), 'error: connect ECONNREFUSED 127.0.0.1:1'],
+  ])('explains %s without the token', async (_, error, explanation) => {
+    axios.post.mockRejectedValue(error)
+
+    await uploadTestResults({}, {}, ['result'], { token })
+
+    expect(output()).toContain(explanation)
+    expect(output()).not.toContain(token)
   })
 })
