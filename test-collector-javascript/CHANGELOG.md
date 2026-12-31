@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Playwright: report expected failures as passed, and report tests expected to be skipped that do not skip as unknown.
 - Time out stalled JSON test result uploads after 60 seconds so reporters can finish.
 - Jest: track local modules referenced in Jest config as test dependencies.
 - ⚠️ **BREAKING:** Jest: record dependencies when `BUILDKITE_TEST_ENGINE_UPLOAD_DEPENDENCIES=1` instead of `BUILDKITE_TEST_ENGINE_RECORD_DEPENDENCIES=1`. Use it with bktest 3.11.0 or later, which uploads the records.
